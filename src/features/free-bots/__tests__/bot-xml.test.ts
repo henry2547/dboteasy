@@ -5,19 +5,11 @@
  * swapped.
  */
 
-import fs from 'fs';
-import path from 'path';
-
-jest.mock('@/xml/over1_entry_every_time.xml', () => '', { virtual: true });
-jest.mock('@/xml/under8_entry_every_time.xml', () => '', { virtual: true });
-
 import { applyMarketToXml, inspectFreeBotXml, parseBotXml, readMarketFromXml } from '../bot-xml';
-import { freeBotById } from '../templates';
+import { freeBotById, freeBotXml } from '../templates';
 
-const repo_root = path.resolve(__dirname, '../../../..');
-const over1 = freeBotById('over1_entry_every_time')!;
-const xmlOf = (template = over1) =>
-    fs.readFileSync(path.join(repo_root, 'src/xml', template.asset), 'utf8');
+const over1 = freeBotById('over1_hottest_entry')!;
+const xmlOf = (template = over1) => freeBotXml(template);
 const isKnown = () => true;
 
 describe('parseBotXml', () => {
@@ -36,8 +28,8 @@ describe('parseBotXml', () => {
 describe('inspectFreeBotXml', () => {
     it('reports an unsupported block type instead of dropping it', () => {
         const xml = xmlOf().replace(
-            '<block type="last_digit" id="freebot-over1-entry-digit"></block>',
-            '<block type="mystery_digit_block" id="freebot-over1-entry-digit"></block>'
+            '<block type="last_digit" id="freebot-over1h-entry-wait-last-digit"></block>',
+            '<block type="mystery_digit_block" id="freebot-over1h-entry-wait-last-digit"></block>'
         );
         const report = inspectFreeBotXml(xml, over1, type => type !== 'mystery_digit_block');
 
@@ -49,9 +41,9 @@ describe('inspectFreeBotXml', () => {
     });
 
     it('fails an entry condition that does not match the template', () => {
-        // The Over 1 gate is a list of `last digit = d` compares (2, 5, 6); turning the first
-        // one into a barrier comparison is exactly the drift the loader must refuse.
-        const xml = xmlOf().replace('<field name="OP">EQ</field>', '<field name="OP">GTE</field>');
+        // Over 1 reads digits 0 and 1. Changing the gate to read 2 is exactly the drift the
+        // loader must refuse, even though the block type is still supported.
+        const xml = xmlOf().replace('<field name="FIRST">0</field>', '<field name="FIRST">2</field>');
         const report = inspectFreeBotXml(xml, over1, isKnown);
 
         expect(report.ok).toBe(false);
@@ -113,8 +105,6 @@ describe('applyMarketToXml', () => {
         expect(after.settings.duration).toBe(before.settings.duration);
         expect(after.settings.durationType).toBe(before.settings.durationType);
         expect(after.settings.stake).toBe(before.settings.stake);
-        expect(after.settings.entryOperator).toBe(before.settings.entryOperator);
-        expect(after.settings.triggerDigit).toBe(before.settings.triggerDigit);
         expect(after.settings.multiplier).toBe(before.settings.multiplier);
         expect(after.settings.takeProfit).toBe(before.settings.takeProfit);
         expect(after.settings.stopLoss).toBe(before.settings.stopLoss);

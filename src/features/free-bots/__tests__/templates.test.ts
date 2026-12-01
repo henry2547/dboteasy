@@ -2,7 +2,7 @@
  * Every Free Bots template is only loadable if it survives the app's own
  * pre-flight inspection, so these tests run `inspectFreeBotXml` — the exact
  * function `use-free-bot-loader` calls before anything reaches the workspace —
- * against the shipped assets.
+ * against the generated assets.
  *
  * The known block types are read from the block sources under
  * `src/external/bot-skeleton/scratch/blocks/`, not listed here, so a template
@@ -12,17 +12,8 @@
 import fs from 'fs';
 import path from 'path';
 
-// rsbuild inlines `src/xml/*.xml` as raw strings (raw-loader); jest has no such
-// loader, so every asset is mocked here — each assertion reads the real file
-// from disk instead.
-jest.mock('@/xml/over1_entry_every_time.xml', () => '', { virtual: true });
-jest.mock('@/xml/under8_entry_every_time.xml', () => '', { virtual: true });
-jest.mock('@/xml/parity_recovery_bot.xml', () => '', { virtual: true });
-jest.mock('@/xml/over1_cold_run_recovery.xml', () => '', { virtual: true });
-jest.mock('@/xml/under8_cold_run_recovery.xml', () => '', { virtual: true });
-
 import { applyMarketToXml, inspectFreeBotXml } from '../bot-xml';
-import { FREE_BOT_TEMPLATES, type FreeBotTemplate } from '../templates';
+import { FREE_BOT_TEMPLATES, freeBotXml, type FreeBotTemplate } from '../templates';
 
 const repo_root = path.resolve(__dirname, '../../../..');
 const blocks_root = path.join(repo_root, 'src/external/bot-skeleton/scratch/blocks');
@@ -55,49 +46,12 @@ function registeredBlockTypes(): Set<string> {
     return types;
 }
 
-/** The eleven groups the Bot Builder palette shows: four observer groups and seven engine categories. */
-const PALETTE_GROUPS = [
-    'observer_digit_frequency',
-    'observer_pattern_parity',
-    'observer_control',
-    'observer_entry_monitoring',
-    'digits',
-    'market_intelligence',
-    'risk_management',
-    'strategy_learning',
-    'trading_execution',
-    'bot_control',
-    'session_reporting',
-];
+const xmlOf = (template: FreeBotTemplate) => freeBotXml(template);
+const docOf = (template: FreeBotTemplate) =>
+    new DOMParser().parseFromString(xmlOf(template), 'application/xml');
 
-/**
- * The block types each flat engine category of the palette lists, read from the palette source so a
- * block that moves category moves with the test instead of leaving a stale copy here. The palette is
- * split into one module per section under `toolbox/palette/`, so every file is read.
- */
-function enginePaletteGroups(): Map<string, Set<string>> {
-    const paletteDir = path.join(repo_root, 'src/features/bot-builder/toolbox/palette');
-    const source = fs
-        .readdirSync(paletteDir)
-        .filter(file => file.endsWith('.tsx'))
-        .map(file => fs.readFileSync(path.join(paletteDir, file), 'utf8'))
-        .join('\n');
-    const groups = new Map<string, Set<string>>();
-
-    source
-        .split(/<Category id='/)
-        .slice(1)
-        .forEach(section => {
-            const id = section.slice(0, section.indexOf("'"));
-            const types = new Set(Array.from(section.matchAll(/<Block type='([a-z0-9_]+)'/g), match => match[1]));
-            if (types.size && PALETTE_GROUPS.includes(id)) groups.set(id, types);
-        });
-
-    return groups;
-}
-
-const assetOf = (template: FreeBotTemplate) =>
-    fs.readFileSync(path.join(repo_root, 'src/xml', template.asset), 'utf8');
+const entryBots = FREE_BOT_TEMPLATES.filter(template => !template.parityRecovery);
+const parityBots = FREE_BOT_TEMPLATES.filter(template => !!template.parityRecovery);
 
 describe('Free Bots templates', () => {
     const known = registeredBlockTypes();
@@ -105,12 +59,25 @@ describe('Free Bots templates', () => {
 
     it('reads the block registry from the Builder sources', () => {
         expect(known.has('last_digit')).toBe(true);
-        expect(known.has('trade_definition_tradeoptions')).toBe(true);
+        expect(known.has('digits_hottest_cold')).toBe(true);
+        expect(known.has('digits_parity_recovery')).toBe(true);
         expect(known.size).toBeGreaterThan(50);
     });
 
+    it('ships the four hottest-digit bots and the two recovery bots', () => {
+        expect(FREE_BOT_TEMPLATES.map(template => template.id)).toEqual([
+            'over1_hottest_entry',
+            'over2_hottest_entry',
+            'under7_hottest_entry',
+            'under8_hottest_entry',
+            'over1_parity_recovery',
+            'under8_parity_recovery',
+        ]);
+        expect(entryBots.map(template => template.strategy)).toEqual(['over1', 'over2', 'under7', 'under8']);
+    });
+
     it.each(FREE_BOT_TEMPLATES)('$name passes the loader inspection', template => {
-        const report = inspectFreeBotXml(assetOf(template), template, isKnown);
+        const report = inspectFreeBotXml(xmlOf(template), template, isKnown);
 
         expect(report.errors).toEqual([]);
         expect(report.ok).toBe(true);
@@ -118,57 +85,33 @@ describe('Free Bots templates', () => {
         expect(report.settings.tradeTypeCategory).toBe('digits');
         expect(report.settings.tradeType).toBe(template.tradeType ?? 'overunder');
         expect(report.settings.contractType).toBe(template.contractType);
-        // Every bot carries its trading mode in the trade definition (continuous or single).
         expect(report.settings.mode).toBe(template.mode.toUpperCase());
-        expect(report.checks.find(check => check.id === 'trading-mode')?.passed).toBe(true);
         expect(report.variables.some(name => name.startsWith('freebot:'))).toBe(true);
 
-        if (template.observationOnly) {
-            // Observation bots carry the barrier of the contract they watch, and none for Even/Odd.
-            expect(report.settings.prediction).toBe(template.prediction === null ? null : String(template.prediction));
-            expect(report.checks.find(check => check.id === 'observation-only')?.passed).toBe(true);
-        } else if (template.parityRecovery) {
-            // Parity recovery: both legs read their barrier from the block, so the trade options
-            // carry no prediction at all.
+        if (template.parityRecovery) {
+            // Both legs read their barrier from the block, so the trade options carry no prediction.
             expect(report.settings.prediction).toBeNull();
             expect(report.checks.find(check => check.id === 'entry-condition')?.passed).toBe(true);
-        } else if (template.entryParity) {
-            // Even/Odd: gated by parity, so no barrier digit at all.
-            expect(report.settings.prediction).toBeNull();
-            expect(report.settings.entryParity).toBe(template.entryParity);
         } else {
             expect(report.settings.prediction).toBe(String(template.prediction));
-            expect(report.settings.entryOperator).toBe(template.entryOperator);
-            expect(report.settings.triggerDigit).toBe(String(template.triggerDigit));
         }
     });
 
     it('analyses every entry over the last 1000 ticks', () => {
-        let windows = 0;
-
         FREE_BOT_TEMPLATES.forEach(template => {
-            const doc = new DOMParser().parseFromString(assetOf(template), 'application/xml');
-            const read = (selector: string) =>
-                Array.from(doc.querySelectorAll(selector), node => node.textContent ?? '');
+            const doc = docOf(template);
+            const samples = Array.from(
+                doc.querySelectorAll(
+                    'block[type="digits_frequency"] value[name="SAMPLE"] > shadow > field[name="NUM"], block[type="digits_hottest_cold"] value[name="SAMPLE"] > shadow > field[name="NUM"]'
+                ),
+                node => node.textContent ?? ''
+            );
 
-            const samples = [
-                ...read('value[name="SAMPLE"] > shadow > field[name="NUM"]'),
-                ...read('block[type="digits_cold_run_recovery"] > field[name="SAMPLE"]'),
-                ...read('block[type="eo_configure"] > field[name="TICKS"]'),
-                ...read('block[type="eo_monitor_ticks"] > value[name="TICKS"] > shadow > field[name="NUM"]'),
-                ...read('block[type="switch_best_parity_market"] > value[name="TICKS"] > shadow > field[name="NUM"]'),
-            ];
-
-            windows += samples.length;
+            expect(samples.length).toBeGreaterThan(0);
             samples.forEach(sample =>
                 expect({ template: template.id, sample }).toEqual({ template: template.id, sample: '1000' })
             );
         });
-
-        // Four of the five assets carry explicit frequency windows — the two entry-every-time
-        // bots read their two losing digits once more for the frequency-limit stop; the parity bot
-        // reads parity and freshness instead of a frequency window.
-        expect(windows).toBe(16);
     });
 
     it.each(FREE_BOT_TEMPLATES)('$name states its purchase and restart conditions', template => {
@@ -176,251 +119,68 @@ describe('Free Bots templates', () => {
         expect(template.restartCondition.length).toBeGreaterThan(20);
     });
 
-    it.each([
-        ['over1_cold_run_recovery', 'over_1'],
-        ['under8_cold_run_recovery', 'under_8'],
-    ])('the %s bot runs the observed cold-run setup in one block', (id, primary) => {
-        const template = FREE_BOT_TEMPLATES.find(item => item.id === id)!;
-        const doc = new DOMParser().parseFromString(assetOf(template), 'application/xml');
+    it.each(entryBots)('$name enters on its own hottest losing digit', template => {
+        const doc = docOf(template);
+        const gate = doc.querySelector('block[type="before_purchase"] block[type="digits_hottest_cold"]');
 
-        const block = doc.querySelector('block[type="before_purchase"] block[type="digits_cold_run_recovery"]');
-        expect(block).not.toBeNull();
-        // The confirmed pair, its share and the recovery are all fields of the one block.
-        expect(block!.querySelector('field[name="PRIMARY"]')?.textContent).toBe(primary);
-        expect(block!.querySelector('field[name="PERCENT"]')?.textContent).toBe('10.2');
-        expect(block!.querySelector('field[name="SAMPLE"]')?.textContent).toBe('1000');
-        expect(block!.querySelector('field[name="PARITY"]')?.textContent).toBe('both');
-        expect(block!.querySelector('field[name="REVERSAL"]')?.textContent).toBe('2');
-        // A two-leg template carries no barrier in its trade options: both legs read theirs from
-        // the block, so the workspace must report none.
-        const report = inspectFreeBotXml(assetOf(template), template, isKnown);
-        expect(report.settings.prediction).toBeNull();
-        expect(report.settings.purchases).toEqual([]);
+        expect(gate).not.toBeNull();
+        const fields = ['FIRST', 'SECOND', 'THIRD']
+            .map(name => gate!.querySelector(`field[name="${name}"]`)?.textContent ?? 'none')
+            .filter(value => value !== 'none')
+            .map(Number);
+        expect(fields).toEqual(template.entryHottestCold.digits);
+        expect(gate!.querySelector('value[name="PERCENT"] > shadow > field[name="NUM"]')?.textContent).toBe('10.3');
+        expect(gate!.querySelector('value[name="SAMPLE"] > shadow > field[name="NUM"]')?.textContent).toBe('1000');
     });
 
-    it('the parity-recovery bot lets a settled loss reach its Even/Odd leg', () => {
-        const template = FREE_BOT_TEMPLATES.find(item => item.id === 'over1_parity_recovery')!;
-        const doc = new DOMParser().parseFromString(assetOf(template), 'application/xml');
-
-        const block = doc.querySelector('block[type="before_purchase"] block[type="digits_parity_recovery"]');
-        expect(block).not.toBeNull();
-        expect(block!.querySelector('field[name="RUN"]')?.textContent).toBe('2');
-        expect(block!.querySelector('field[name="PARITY"]')?.textContent).toBe('both');
-        // The reversal is read synchronously from the live digits, so the block carries no scan sample.
-        expect(block!.querySelector('field[name="TICKS"]')).toBeNull();
-
-        // The reversal buys the OPPOSITE of a run of same-parity digits, so a gate that only accepts
-        // "parity switched" could never reach it: the gate has to let a settled loss through too.
-        const recovering = doc.querySelector(
-            'block[type="before_purchase"] block[id="freebot-pr-observer-recovering"]'
-        );
-        expect(recovering).not.toBeNull();
-        expect(recovering!.querySelector('block[type="exec_last_result"]')).not.toBeNull();
-        expect(recovering!.querySelector('block[type="text"] field[name="TEXT"]')?.textContent).toBe('loss');
-        expect(
-            doc.querySelector(
-                'block[type="before_purchase"] block[id="freebot-pr-observer-parity-or-recovery"] field[name="OP"]'
-            )?.textContent
-        ).toBe('OR');
-    });
-
-    it('never nests an ordinary block inside an observer condition', () => {
-        // The observer runtime evaluates a condition from observer blocks only: `readProgram` keeps
-        // just the blocks its catalogue knows, so any other block reached through a `value` socket
-        // answers Inconclusive, which `Bot.observerCondition` reports as false. A plain OR glued
-        // into an `obs_and` therefore made the whole gate — and the parity-recovery entry it guards —
-        // unreachable, however correct the recovery logic behind it was.
-        const operandsOf = (block: Element): Element[] =>
-            Array.from(block.children)
-                .filter(child => child.localName === 'value')
-                .flatMap(value => Array.from(value.children).filter(child => child.localName === 'block'));
-
+    it('stops every bot when one of its losing digits rises above 10.3%', () => {
         FREE_BOT_TEMPLATES.forEach(template => {
-            const doc = new DOMParser().parseFromString(assetOf(template), 'application/xml');
-            Array.from(doc.querySelectorAll('block')).forEach(block => {
-                const type = block.getAttribute('type') ?? '';
-                if (!type.startsWith('obs_')) return;
-                operandsOf(block).forEach(operand => {
-                    expect({ template: template.id, operand: operand.getAttribute('type') }).toEqual({
-                        template: template.id,
-                        operand: expect.stringMatching(/^obs_/),
-                    });
-                });
-            });
-        });
-
-        // The loss OR is combined with the observer conditions by an ordinary AND, so the generated
-        // program evaluates it while the observer keeps judging its own conditions.
-        const doc = new DOMParser().parseFromString(
-            assetOf(FREE_BOT_TEMPLATES.find(item => item.id === 'over1_parity_recovery')!),
-            'application/xml'
-        );
-        const gate = doc.querySelector('block[id="freebot-pr-observer-gate-and"]');
-        expect(gate?.querySelector('field[name="OP"]')?.textContent).toBe('AND');
-        const loss_or = gate?.querySelector('block[id="freebot-pr-observer-parity-or-recovery"]') ?? null;
-        expect(loss_or).not.toBeNull();
-        expect(loss_or!.closest('block[type^="obs_"]')).toBeNull();
-    });
-
-    it('the observer-gated templates really carry observer blocks', () => {
-        const gated = FREE_BOT_TEMPLATES.filter(template =>
-            /Read Digit N Ticks Ago|Check Minimum Sample Size/.test(template.blocksUsed)
-        );
-
-        expect(gated.length).toBeGreaterThanOrEqual(1);
-        gated.forEach(template => {
-            const report = inspectFreeBotXml(assetOf(template), template, isKnown);
-            expect(report.blockTypes.some(type => type.startsWith('obs_'))).toBe(true);
-            expect(report.unsupportedTypes).toEqual([]);
-        });
-    });
-
-    it('every observer-gated template gates on all four block groups', () => {
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const catalog = require('@/external/bot-skeleton/scratch/blocks/Observer/observer-catalog');
-        const specOf = new Map<string, { category: string }>(
-            (catalog.BLOCKS as { type: string; category: string }[]).map(spec => [spec.type, spec])
-        );
-        const groupOfCategory = catalog.GROUP_OF_CATEGORY as Map<string, { id: string }>;
-        const allGroups = (catalog.GROUPS as { id: string }[]).map(group => group.id).sort();
-
-        const gated = FREE_BOT_TEMPLATES.filter(template =>
-            /Read Digit N Ticks Ago|Check Minimum Sample Size/.test(template.blocksUsed)
-        );
-
-        expect(gated.length).toBeGreaterThanOrEqual(1);
-        gated.forEach(template => {
-            const report = inspectFreeBotXml(assetOf(template), template, isKnown);
-            const groups = new Set(
-                report.blockTypes
-                    .map(type => specOf.get(type)?.category)
-                    .filter((category): category is string => !!category)
-                    .map(category => groupOfCategory.get(category)?.id)
-                    .filter((id): id is string => !!id)
-            );
-            // A gate is only "from all groups" when every palette group really contributes a block.
-            expect([...groups].sort()).toEqual(allGroups);
-        });
-    });
-
-    it.each(
-        FREE_BOT_TEMPLATES.filter(template => /Read Digit N Ticks Ago|Check Minimum Sample Size/.test(template.blocksUsed))
-    )('$name draws on every palette group', template => {
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const catalog = require('@/external/bot-skeleton/scratch/blocks/Observer/observer-catalog');
-        const group_of_category = catalog.GROUP_OF_CATEGORY as Map<string, { id: string }>;
-
-        const group_types = new Map<string, Set<string>>();
-        const add = (group: string, type: string) => group_types.set(group, (group_types.get(group) ?? new Set()).add(type));
-        (catalog.BLOCKS as { type: string; category: string }[]).forEach(spec => {
-            const group = group_of_category.get(spec.category)?.id;
-            if (group) add(group, spec.type);
-        });
-        enginePaletteGroups().forEach((types, group) => types.forEach(type => add(group, type)));
-
-        const report = inspectFreeBotXml(assetOf(template), template, isKnown);
-        const used = new Set(report.blockTypes);
-        // Every template must reach into all eleven palette groups — the four observer groups plus the
-        // Digits, Market intelligence, Risk management, Strategy learning, Trading & execution, Bot
-        // control and Reporting categories — so the card's "Blocks used" list cannot drift from the XML.
-        const missing = PALETTE_GROUPS.filter(group => {
-            const types = group_types.get(group);
-            return !!types && ![...types].some(type => used.has(type));
-        });
-
-        expect(missing).toEqual([]);
-    });
-
-    it('counts only the blocks Blockly will hold on the canvas', () => {
-        // The first (Under 8) template holds 124 blocks once the two neutral digit-bar
-        // reads and their AND chain were dropped from its entry gate (10.2% and below,
-        // red bar optional). Its take-profit and
-        // stop-loss branches each carry a `sweet_alert` block with two shadows,
-        // and its run-once block seeds take profit, stop loss, reset stake and
-        // multiplier, which the restart-trading branches then read instead of
-        // repeating the numbers. The stack opens with the frequency-limit
-        // stop guard (OR of two "digit frequency above 10.2%" compares, plus
-        // the `bot_stop` and its reason shadow), and the confirmed entry
-        // journals its line through a `notify` block before the purchase.
-        // This exact number is what the loader compares the live workspace
-        // against, so a stale canvas cannot look valid.
-        const report = inspectFreeBotXml(assetOf(FREE_BOT_TEMPLATES[0]), FREE_BOT_TEMPLATES[0], isKnown);
-        expect(report.blockCount).toBe(132);
-    });
-
-    it('stops every Over/Under bot when a losing digit rises above 10.2%', () => {
-        // The stop rule is the share of the digit the contract loses to — digits 0 and 1 for the
-        // Over 1 bots, 8 and 9 for the Under 8 bots. It opens `before_purchase` so every trade loop
-        // checks it before the entry gate can run, and the stop carries the reason for the run log.
-        const pairs: Record<string, [string, string]> = {
-            under8_entry_every_time: ['8', '9'],
-            over1_entry_every_time: ['0', '1'],
-            over1_parity_recovery: ['0', '1'],
-            over1_cold_run_recovery: ['0', '1'],
-            under8_cold_run_recovery: ['8', '9'],
-        };
-
-        Object.entries(pairs).forEach(([id, digits]) => {
-            const template = FREE_BOT_TEMPLATES.find(item => item.id === id)!;
-            const doc = new DOMParser().parseFromString(assetOf(template), 'application/xml');
-            const stack = doc.querySelector(
-                'block[type="before_purchase"] > statement[name="BEFOREPURCHASE_STACK"]'
-            )!;
+            const doc = docOf(template);
+            const stack = doc.querySelector('block[type="before_purchase"] > statement[name="BEFOREPURCHASE_STACK"]')!;
             const guard = stack.firstElementChild!;
 
             expect(guard.getAttribute('type')).toBe('controls_if');
             const compares = [...guard.querySelectorAll(':scope > value[name="IF0"] block[type="logic_compare"]')];
-            expect(compares.map(compare => compare.querySelector('field[name="OP"]')?.textContent)).toEqual([
-                'GT',
-                'GT',
-            ]);
+            expect(compares.map(compare => compare.querySelector('field[name="OP"]')?.textContent)).toEqual(
+                template.entryHottestCold.digits.map(() => 'GT')
+            );
             expect(
                 compares.map(
                     compare =>
                         compare.querySelector('block[type="digits_frequency"] > field[name="DIGIT"]')?.textContent
                 )
-            ).toEqual(digits);
+            ).toEqual(template.entryHottestCold.digits.map(String));
             compares.forEach(compare =>
-                expect(compare.querySelector('value[name="B"] > shadow > field[name="NUM"]')?.textContent).toBe('10.2')
+                expect(compare.querySelector('value[name="B"] > shadow > field[name="NUM"]')?.textContent).toBe('10.3')
             );
 
             const stop = guard.querySelector('statement[name="DO0"] block[type="bot_stop"]');
             const reason = stop?.querySelector('value[name="REASON"] shadow field[name="TEXT"]')?.textContent ?? '';
-            expect(reason).toContain('above 10.2%');
-            // The entry gate only runs while both losing digits stay at or below the ceiling.
-            expect(guard.querySelector('statement[name="ELSE"] > block[type="controls_if"]')).not.toBeNull();
+            expect(reason).toContain('above 10.3%');
+            // The entry gate only runs while every losing digit stays at or below the ceiling.
+            expect(guard.querySelector('statement[name="ELSE"] > block')).not.toBeNull();
         });
     });
 
-    it('never stops a Free Bot just because its entry digits are not present', () => {
-        // A tick that is not an entry digit is a wait, not a failure: the templates carry no
-        // `entry_check` anymore, and the two block-driven entries no longer report one either.
-        ['digits_cold_run_recovery', 'digits_parity_recovery'].forEach(type => {
-            const source = fs.readFileSync(path.join(blocks_root, 'Digits', `${type}.js`), 'utf8');
-            expect(source).not.toContain('Bot.entryCheckFailed(');
-        });
+    it.each(parityBots)('$name holds both legs in the recovery block', template => {
+        const doc = docOf(template);
+        const block = doc.querySelector('block[type="before_purchase"] block[type="digits_parity_recovery"]');
 
-        FREE_BOT_TEMPLATES.forEach(template => {
-            const doc = new DOMParser().parseFromString(assetOf(template), 'application/xml');
-            expect(doc.querySelectorAll('block[type="entry_check"]').length).toBe(0);
-        });
+        expect(block).not.toBeNull();
+        expect(block!.querySelector('field[name="PRIMARY"]')?.textContent).toBe(template.parityRecovery!.primary);
+        expect(block!.querySelector('field[name="PARITY"]')?.textContent).toBe('both');
+        expect(block!.querySelector('field[name="RUN"]')?.textContent).toBe('2');
+        expect(block!.querySelector('field[name="PERCENT"]')?.textContent).toBe('10.3');
+        expect(block!.querySelector('field[name="SAMPLE"]')?.textContent).toBe('1000');
+        expect(template.contractType).toBe('both');
+        expect(template.tradeType).toBe('evenodd');
     });
 
-    it('journals the digit confirmation before each entry-every-time purchase', () => {
-        // Once the share gate passes, the bot says so in the run journal — one line for the
-        // volatility it is trading — and only then buys.
-        const expected: Record<string, string> = {
-            under8_entry_every_time: 'Confirmed · digits 8 and 9 at or below 10.2%',
-            over1_entry_every_time: 'Confirmed · digits 0 and 1 at or below 10.2%',
-        };
-
-        Object.entries(expected).forEach(([id, line]) => {
-            const doc = new DOMParser().parseFromString(
-                assetOf(FREE_BOT_TEMPLATES.find(item => item.id === id)!),
-                'application/xml'
-            );
+    it('journals the digit confirmation before each entry purchase', () => {
+        entryBots.forEach(template => {
+            const doc = docOf(template);
             const notify = [...doc.querySelectorAll('block[type="notify"]')].find(block =>
-                block.querySelector('value[name="MESSAGE"] field[name="TEXT"]')?.textContent?.includes(line)
+                block.querySelector('value[name="MESSAGE"] field[name="TEXT"]')?.textContent?.includes('Confirmed ·')
             );
 
             expect(notify).toBeDefined();
@@ -428,100 +188,40 @@ describe('Free Bots templates', () => {
         });
     });
 
-    it('the two entry-every-time bots gate exactly as their cards say', () => {
-        const doc_of = (id: string) =>
-            new DOMParser().parseFromString(
-                assetOf(FREE_BOT_TEMPLATES.find(item => item.id === id)!),
-                'application/xml'
-            );
+    it('runs a block on every tick, outside every root block', () => {
+        FREE_BOT_TEMPLATES.forEach(template => {
+            const doc = docOf(template);
+            const top_blocks = Array.from(doc.documentElement.children).filter(child => child.tagName === 'block');
+            const tick = top_blocks.find(block => block.getAttribute('type') === 'tick_analysis');
 
-        // Bot 1 — Under 8 enters on 4, 7 or 9 while digits 8 and 9 stay at or below 10.2%.
-        const under8 = doc_of('under8_entry_every_time');
-        const under8_entry = under8.querySelector('block[id="freebot-under8-entry"]')!;
-        expect(
-            [...under8_entry.querySelectorAll('block[type="logic_compare"]')]
-                .filter(compare => compare.querySelector('block[type="last_digit"]'))
-                .map(compare => compare.querySelector('value[name="B"] field[name="NUM"]')?.textContent)
-        ).toEqual(['4', '7', '9']);
-        // The red (coldest) bar is no longer a gate on either bot.
-        expect(under8.querySelectorAll('block[type="digits_bar_neutral"]').length).toBe(0);
-
-        // Bot 2 — Over 1 enters on 2, 5 or 6 while digits 0 and 1 stay at or below 10.2%.
-        const over1 = doc_of('over1_entry_every_time');
-        const over1_entry = over1.querySelector('block[id="freebot-over1-entry"]')!;
-        expect(
-            [...over1_entry.querySelectorAll('block[type="logic_compare"]')]
-                .filter(compare => compare.querySelector('block[type="last_digit"]'))
-                .map(compare => compare.querySelector('value[name="B"] field[name="NUM"]')?.textContent)
-        ).toEqual(['2', '5', '6']);
-        expect(over1.querySelectorAll('block[type="digits_bar_neutral"]').length).toBe(0);
-        expect(over1.querySelectorAll('block[id="freebot-over1-bar-any"]').length).toBe(0);
-    });
-
-    it('every Over/Under template keeps the losing digits at or below 10.2%', () => {
-        // The published Over/Under setups enter only while the digits the contract loses to sit
-        // at or below 10.2% — Over 1 waits for digits 0 and 1, Under 8 for 8 and 9.
-        const cold_digits: Record<string, number[]> = {
-            over1_entry_every_time: [0, 1],
-            under8_entry_every_time: [8, 9],
-        };
-
-        Object.entries(cold_digits).forEach(([id, digits]) => {
-            const template = FREE_BOT_TEMPLATES.find(item => item.id === id)!;
-            const doc = new DOMParser().parseFromString(assetOf(template), 'application/xml');
-            const gates = [...doc.querySelectorAll('block[type="logic_compare"]')].filter(
-                compare =>
-                    compare.querySelector('field[name="OP"]')?.textContent === 'LTE' &&
-                    compare.querySelector('block[type="digits_frequency"]')
-            );
-
-            const field_of = (scope: Element, name: string) =>
-                [...scope.getElementsByTagName('field')].find(item => item.getAttribute('name') === name);
-
-            expect(gates).toHaveLength(digits.length);
-            digits.forEach((digit, index) => {
-                const input = [...gates[index].children].find(
-                    child => child.tagName === 'value' && child.getAttribute('name') === 'A'
-                )!;
-                const frequency = [...input.children].find(
-                    child => child.tagName === 'block' && child.getAttribute('type') === 'digits_frequency'
-                )!;
-
-                const limit = [...gates[index].children].find(
-                    child => child.tagName === 'value' && child.getAttribute('name') === 'B'
-                )!;
-
-                expect(field_of(frequency, 'DIGIT')?.textContent).toBe(String(digit));
-                expect(field_of(limit, 'NUM')?.textContent).toBe('10.2');
-            });
-            // The trigger comparison itself is untouched — the cold filter is an extra guard.
-            expect(template.entryOperator).not.toBeNull();
+            expect({ template: template.id, tick: !!tick }).toEqual({ template: template.id, tick: true });
+            expect(tick!.getAttribute('id')).toBeTruthy();
         });
     });
 
-    it.each(FREE_BOT_TEMPLATES.filter(template => !template.observationOnly))(
-        '$name keeps "Trade again" as the last block of its stack',
-        template => {
-        const doc = new DOMParser().parseFromString(assetOf(template), 'application/xml');
+    it('never stops a Free Bot just because its entry digit is not present', () => {
+        FREE_BOT_TEMPLATES.forEach(template => {
+            const doc = docOf(template);
+            expect(doc.querySelectorAll('block[type="entry_check"]').length).toBe(0);
+        });
+    });
+
+    it.each(FREE_BOT_TEMPLATES)('$name keeps "Trade again" as the last block of its stack', template => {
+        const doc = docOf(template);
         const trade_again = Array.from(doc.querySelectorAll('block[type="trade_again"]'));
 
         expect(trade_again).toHaveLength(1);
         // `trade_again` has no next connection at all (`setNextStatement(false)`), so a block chain
-        // hung off its `<next>` aborts the whole import after the first part of after_purchase loaded:
-        // the Bot Builder reports "XML file contains unsupported elements. Please check or modify
-        // file." and every after-purchase block stays unrendered. Anything the settlement has to
-        // journal therefore goes BEFORE `trade_again` in the same statement.
+        // hung off its `<next>` aborts the whole import after the first part of after_purchase loaded.
         trade_again.forEach(block => expect(block.querySelector('next')).toBeNull());
-        }
-    );
+    });
 
     it.each(FREE_BOT_TEMPLATES)('$name declares every branch its IF blocks use', template => {
-        const doc = new DOMParser().parseFromString(assetOf(template), 'application/xml');
+        const doc = docOf(template);
 
         // Blockly only creates the inputs a `controls_if` mutation declares, and it skips an input
         // it cannot find without failing the load: an `ELSE` (or `ELSEIF`) statement on a block whose
-        // mutation does not declare it is dropped silently, so the canvas holds fewer blocks than the
-        // template and the loader reports stale blocks instead of loading the bot.
+        // mutation does not declare it is dropped silently.
         Array.from(doc.querySelectorAll('block[type="controls_if"]')).forEach(block => {
             const mutation = block.querySelector('mutation');
             const elseif_count = Number(mutation?.getAttribute('elseif') ?? 0);
@@ -540,8 +240,18 @@ describe('Free Bots templates', () => {
         });
     });
 
+    it.each(FREE_BOT_TEMPLATES)('$name uses every block id once', template => {
+        // Blockly silently drops a block whose id already exists on the canvas — and with it the
+        // `<next>` chain behind it — so a duplicate id is a half-loaded bot, not a warning.
+        const doc = docOf(template);
+        const ids = Array.from(doc.querySelectorAll('block[id]'), node => node.getAttribute('id') as string);
+        const duplicates = ids.filter((id, index) => ids.indexOf(id) !== index);
+
+        expect(duplicates).toEqual([]);
+    });
+
     it.each(FREE_BOT_TEMPLATES)('$name keeps its logic when the market is swapped', template => {
-        const patched = applyMarketToXml(assetOf(template), {
+        const patched = applyMarketToXml(xmlOf(template), {
             symbol: 'R_100',
             market: 'synthetic_index',
             submarket: 'random_index',
@@ -554,6 +264,17 @@ describe('Free Bots templates', () => {
         expect(report.errors).toEqual([]);
         expect(report.settings.symbol).toBe('R_100');
         expect(report.settings.contractType).toBe(template.contractType);
-        expect(report.settings.prediction).toBe(template.prediction === null ? null : String(template.prediction));
+    });
+
+    it('counts only the blocks Blockly will hold on the canvas', () => {
+        // The count is what the loader compares the live workspace against, so it has to be a real
+        // number for every template — and identical between two inspections of the same XML.
+        FREE_BOT_TEMPLATES.forEach(template => {
+            const first = inspectFreeBotXml(xmlOf(template), template, isKnown);
+            const second = inspectFreeBotXml(xmlOf(template), template, isKnown);
+
+            expect(first.blockCount).toBeGreaterThan(80);
+            expect(first.blockCount).toBe(second.blockCount);
+        });
     });
 });

@@ -3,6 +3,7 @@ import './digits_even_odd';
 import './digits_matches_differs';
 import './digits_high_run';
 import './digits_shares_below';
+import './digits_hottest_cold';
 import './digits_frequency';
 import './digits_hot_cold';
 import './digits_bar_neutral';
@@ -19,11 +20,8 @@ import './switch_active_market';
 // The parity-aware scan: it measures every eligible market's own latest ticks and keeps the best one
 // for an Even/Odd entry, instead of stopping at the first market whose condition happens to pass.
 import './switch_best_parity_market';
-// The two-leg entry: Over 1 / Under 8 first, then the best even/odd entry after a loss.
+// The two-leg entry: Over 1 / Over 2 / Under 7 / Under 8 first, then the even/odd reversal after a loss.
 import './digits_parity_recovery';
-// The observed cold-run setup: the losing pair stays under a share with no red bar, then a settled
-// loss reverses on the same market.
-import './digits_cold_run_recovery';
 // The Even/Odd strategy blocks: one rolling window, the conditions read from it and the two entries.
 // They generate `Bot.eo*` calls, so this import is what makes them exist for the palette at all.
 import './eo_configure';

@@ -4,9 +4,10 @@
  *
  * Its first leg buys an Over/Under contract from a bot whose trade definition is Even/Odd, so the
  * barrier has to travel with the purchase — otherwise the engine has a contract type but no barrier
- * and Deriv rejects the buy. Its second leg reads the reversal of the newest digits on every pass of
- * the trade loop and buys through the same purchase path. These tests pin the generated call, not
- * the trade itself (Run is login-gated).
+ * and Deriv rejects the buy. Its entry is the hottest losing digit of the contract, all of the
+ * losing digits at or below the share ceiling. Its second leg reads the reversal of the newest
+ * digits on every pass of the trade loop and buys through the same purchase path. These tests pin
+ * the generated call, not the trade itself (Run is login-gated).
  */
 const loadGenerator = () => {
     window.Blockly = {
@@ -23,17 +24,20 @@ const blockWith = fields => ({
     getFieldValue: name => fields[name],
 });
 
-const fields = { PRIMARY: 'over_1', PARITY: 'both', RUN: 2 };
+const fields = { PRIMARY: 'over_1', PARITY: 'both', RUN: 2, PERCENT: 10.3, SAMPLE: 1000 };
 
 describe('parity recovery block generation', () => {
     const generate = loadGenerator();
 
     it.each([
-        ['over_1', 'DIGITOVER', 1],
-        ['under_8', 'DIGITUNDER', 8],
-    ])('buys the %s leg with its own barrier', (primary, contract, barrier) => {
+        ['over_1', 'DIGITOVER', 1, [0, 1]],
+        ['over_2', 'DIGITOVER', 2, [0, 1, 2]],
+        ['under_7', 'DIGITUNDER', 7, [7, 8, 9]],
+        ['under_8', 'DIGITUNDER', 8, [8, 9]],
+    ])('buys the %s leg with its own barrier on the hottest losing digit', (primary, contract, barrier, digits) => {
         const code = generate(blockWith({ ...fields, PRIMARY: primary }));
         expect(code).toContain(`Bot.purchase('${contract}', { barrier: ${barrier} })`);
+        expect(code).toContain(`Bot.isHottestColdEntry([${digits.join(', ')}], 10.3, 1000)`);
     });
 
     it('never doubles an open contract and recovers only after a loss', () => {
@@ -55,10 +59,11 @@ describe('parity recovery block generation', () => {
         expect(code).not.toContain('eoRecoveryPrepare');
     });
 
-    it('refuses an unusable run length', () => {
+    it('refuses an unusable run length or window', () => {
         expect(() => generate(blockWith({ ...fields, RUN: 1 }))).toThrow();
         expect(() => generate(blockWith({ ...fields, RUN: 101 }))).toThrow();
         expect(() => generate(blockWith({ ...fields, RUN: 'abc' }))).toThrow();
+        expect(() => generate(blockWith({ ...fields, SAMPLE: 0 }))).toThrow();
     });
 });
 
@@ -66,13 +71,15 @@ describe('parity recovery program after a settled loss', () => {
     const generate = loadGenerator();
     const run = (fields_override, bot) => new Function('Bot', generate(blockWith(fields_override)))(bot);
 
-    const createBot = ({ open = false, result = 'loss', reversal = 'ODD', digit = 0 } = {}) => ({
+    const createBot = ({ open = false, result = 'loss', reversal = 'ODD', entry = true } = {}) => ({
         sessionHasOpenContract: jest.fn(() => open),
         sessionLastResult: jest.fn(() => result),
         eoParityReversal: jest.fn(() => reversal),
-        getLastDigit: jest.fn(() => digit),
+        isHottestColdEntry: jest.fn(() => entry),
+        getLastDigit: jest.fn(() => 5),
         riskCanTrade: jest.fn(() => true),
         entryCheckFailed: jest.fn(),
+        sessionJournal: jest.fn(),
         purchase: jest.fn(),
     });
 
@@ -106,16 +113,18 @@ describe('parity recovery program after a settled loss', () => {
         expect(bot.purchase).not.toHaveBeenCalled();
     });
 
-    it('buys the primary Over 1 leg before any loss', () => {
-        const bot = createBot({ result: '', digit: 5 });
+    it('buys the primary Over 1 leg while the hottest losing digit is on the newest tick', () => {
+        const bot = createBot({ result: '', entry: true });
         run(fields, bot);
+        expect(bot.isHottestColdEntry).toHaveBeenCalledWith([0, 1], 10.3, 1000);
         expect(bot.purchase).toHaveBeenCalledWith('DIGITOVER', { barrier: 1 });
         expect(bot.eoParityReversal).not.toHaveBeenCalled();
     });
 
-    it('does not buy the primary leg while the newest digit is 0 or 1', () => {
-        const bot = createBot({ result: 'win', digit: 1 });
+    it('does not buy the primary leg while the newest digit is not the hottest losing digit', () => {
+        const bot = createBot({ result: 'win', entry: false });
         run(fields, bot);
         expect(bot.purchase).not.toHaveBeenCalled();
+        expect(bot.sessionJournal).toHaveBeenCalled();
     });
 });

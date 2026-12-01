@@ -27,6 +27,8 @@ const getTicksInterface = tradeEngine => {
         isDigitCold: (...args) => tradeEngine.isDigitCold(...args),
         adaptiveColdShare: (...args) => tradeEngine.adaptiveColdShare(...args),
         areDigitSharesBelow: (...args) => tradeEngine.areDigitSharesBelow(...args),
+        getHottestColdDigit: (...args) => tradeEngine.getHottestColdDigit(...args),
+        isHottestColdEntry: (...args) => tradeEngine.isHottestColdEntry(...args),
         areDigitSharesAtOrBelow: (...args) => tradeEngine.areDigitSharesAtOrBelow(...args),
         getTicks: (...args) => tradeEngine.getTicks(...args),
         checkDirection: (...args) => tradeEngine.checkDirection(...args),

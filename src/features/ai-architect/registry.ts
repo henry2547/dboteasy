@@ -364,31 +364,18 @@ export const CAPABILITY_CATALOG: BlockCapability[] = [
         }
     ),
     cap({
-        type: 'digits_cold_run_recovery',
-        displayName: 'Pair entry: Over 1 / Under 8, Even/Odd recovery',
-        category: 'digits',
-        fields: [
-            dropdown('PRIMARY', ['over_1', 'under_8'], 'over_1'),
-            number('PERCENT', 0.1, 100, 10.2),
-            number('SAMPLE', 1, 1000, 100),
-            dropdown('PARITY', ['both', 'even', 'odd'], 'both'),
-            number('REVERSAL', 2, 100, 2),
-        ],
-        semantics:
-            'Buys Over 1 (or Under 8) only while both losing digits sit under the percentage and neither carries the red bar, and the last two digits were a pair from that losing pair with a later tick confirming it — other digits may pass in between. After a settled loss it buys the reversal of the newest digits of the market it is trading — all even → ODD, all odd → EVEN, a mixed run is no entry.',
-        requires: ['ticks', 'proposal', 'buy'],
-    }),
-    cap({
         type: 'digits_parity_recovery',
-        displayName: 'Trade Over 1 / Under 8, recover on Even/Odd',
+        displayName: 'Trade Over 1 / Over 2 / Under 7 / Under 8, recover on Even/Odd',
         category: 'digits',
         fields: [
-            dropdown('PRIMARY', ['over_1', 'under_8'], 'over_1'),
+            dropdown('PRIMARY', ['over_1', 'over_2', 'under_7', 'under_8'], 'over_1'),
             dropdown('PARITY', ['both', 'even', 'odd'], 'both'),
             number('RUN', 2, 100, 2),
+            number('PERCENT', 0.1, 100, 10.3),
+            number('SAMPLE', 1, 1000, 1000),
         ],
         semantics:
-            'Buys Over 1 (or Under 8) when the newest digit passes that barrier; after a settled loss it buys the reversal of the newest digits of the market it is trading, through the engine’s own purchase path — the last RUN digits all even → ODD, all odd → EVEN, a mixed run is no entry. The reversal never trades on an incomplete read or on another market’s digits.',
+            'Buys Over 1, Over 2, Under 7 or Under 8 when the newest digit is the hottest of the digits that contract loses to, while all of them stay at or below the share ceiling; after a settled loss it buys the reversal of the newest digits of the market it is trading, through the engine’s own purchase path — the last RUN digits all even → ODD, all odd → EVEN, a mixed run is no entry. The reversal never trades on an incomplete read or on another market’s digits.',
         requires: ['ticks', 'proposal', 'buy'],
     }),
 

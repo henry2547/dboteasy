@@ -17,6 +17,8 @@ import {
     digitsInSetRun,
     hasNoRedBar,
     highDigitRun,
+    hottestColdDigit,
+    isHottestColdEntry as isHottestColdEntryRule,
     lastDigitsOfSample,
     longestDigitRun,
     pairConfirmation,
@@ -367,6 +369,33 @@ export default Engine =>
                 this.getLastDigitList().then(digits => {
                     const size = Math.max(1, Number(sample) || 1000);
                     resolve(areDigitsBelowShare(digits, digits_to_check, percent, size));
+                })
+            );
+        }
+
+        /**
+         * The losing digit an Over/Under entry waits for: the digit in `digits_to_check` with the
+         * highest share of the newest `sample` ticks, among those at or below `percent`. A tie keeps
+         * the higher digit, and `-1` means no candidate is cold enough.
+         */
+        getHottestColdDigit(digits_to_check, percent, sample) {
+            return new Promise(resolve =>
+                this.getLastDigitList().then(digits => {
+                    const size = Math.max(1, Number(sample) || 1000);
+                    resolve(hottestColdDigit(digits, digits_to_check, percent, size));
+                })
+            );
+        }
+
+        /**
+         * True when the newest tick ended in that hottest losing digit — the Over 1 / Over 2 /
+         * Under 7 / Under 8 entry rule.
+         */
+        isHottestColdEntry(digits_to_check, percent, sample) {
+            return new Promise(resolve =>
+                this.getLastDigitList().then(digits => {
+                    const size = Math.max(1, Number(sample) || 1000);
+                    resolve(isHottestColdEntryRule(digits, digits_to_check, percent, size));
                 })
             );
         }

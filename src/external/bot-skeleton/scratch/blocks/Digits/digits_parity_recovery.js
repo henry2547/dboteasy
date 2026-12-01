@@ -1,10 +1,15 @@
 import { localize } from '@deriv-com/translations';
 import { modifyContextMenu } from '../../utils';
 
-/** The two legs the block can trade first, and the barrier each one reads. */
+/**
+ * The legs the block can trade first: the contract, its barrier and the digits it loses to. The
+ * entry waits for the hottest of those losing digits (see `Bot.isHottestColdEntry`).
+ */
 const PRIMARY_LEGS = {
-    over_1: { contract: 'DIGITOVER', barrier: 1, compare: '>' },
-    under_8: { contract: 'DIGITUNDER', barrier: 8, compare: '<' },
+    over_1: { contract: 'DIGITOVER', barrier: 1, digits: [0, 1] },
+    over_2: { contract: 'DIGITOVER', barrier: 2, digits: [0, 1, 2] },
+    under_7: { contract: 'DIGITUNDER', barrier: 7, digits: [7, 8, 9] },
+    under_8: { contract: 'DIGITUNDER', barrier: 8, digits: [8, 9] },
 };
 
 const MIN_RUN = 2;
@@ -45,6 +50,8 @@ window.Blockly.Blocks.digits_parity_recovery = {
                     name: 'PRIMARY',
                     options: [
                         [localize('Over 1'), 'over_1'],
+                        [localize('Over 2'), 'over_2'],
+                        [localize('Under 7'), 'under_7'],
                         [localize('Under 8'), 'under_8'],
                     ],
                 },
@@ -66,13 +73,38 @@ window.Blockly.Blocks.digits_parity_recovery = {
                     precision: 0,
                 },
             ],
+            message1: localize(
+                'when the newest digit is the hottest losing digit at or below {{ percent }} % of the last {{ sample }} ticks',
+                {
+                    percent: '%1',
+                    sample: '%2',
+                }
+            ),
+            args1: [
+                {
+                    type: 'field_number',
+                    name: 'PERCENT',
+                    value: 10.3,
+                    min: 0.1,
+                    max: 100,
+                    precision: 0.1,
+                },
+                {
+                    type: 'field_number',
+                    name: 'SAMPLE',
+                    value: 1000,
+                    min: 1,
+                    max: 1000,
+                    precision: 0,
+                },
+            ],
             previousStatement: null,
             nextStatement: null,
             colour: window.Blockly.Colours.Base.colour,
             colourSecondary: window.Blockly.Colours.Base.colourSecondary,
             colourTertiary: window.Blockly.Colours.Base.colourTertiary,
             tooltip: localize(
-                'Buys Over 1 (or Under 8) when the newest digit passes that barrier. After a settled loss it buys the parity the newest digits predict to break, on the market it is already trading: the last N digits all even → ODD, all odd → EVEN. A mixed run is no entry, so the block waits for one instead of trading blind.'
+                'Buys Over 1, Over 2, Under 7 or Under 8 when the newest digit is the hottest of the digits that contract loses to, while all of them stay at or below the share ceiling. After a settled loss it buys the parity the newest digits predict to break, on the market it is already trading: the last N digits all even → ODD, all odd → EVEN. A mixed run is no entry, so the block waits for one instead of trading blind.'
             ),
             category: window.Blockly.Categories.Digits,
         };
@@ -81,9 +113,9 @@ window.Blockly.Blocks.digits_parity_recovery = {
         return {
             display_name: localize('Trade Over 1 / Under 8, recover on Even/Odd'),
             description: localize(
-                'One two-leg entry: the Over 1 or Under 8 digit trade first, then — after a loss — the reversal of the newest digits (all even → ODD, all odd → EVEN) on the same market.'
+                'One two-leg entry: the Over 1, Over 2, Under 7 or Under 8 digit trade first — on the hottest of the digits it loses to, all of them at or below the share ceiling — then, after a loss, the reversal of the newest digits (all even → ODD, all odd → EVEN) on the same market.'
             ),
-            key_words: localize('over 1 under 8 even odd recovery loss reversal parity digit'),
+            key_words: localize('over 1 over 2 under 7 under 8 hottest losing even odd recovery loss reversal parity digit'),
         };
     },
     customContextMenu(menu) {
@@ -95,6 +127,8 @@ window.Blockly.JavaScript.javascriptGenerator.forBlock.digits_parity_recovery = 
     const primary = PRIMARY_LEGS[block.getFieldValue('PRIMARY')] ?? PRIMARY_LEGS.over_1;
     const parity = block.getFieldValue('PARITY');
     const run = Number(block.getFieldValue('RUN'));
+    const percent = Number(block.getFieldValue('PERCENT'));
+    const sample = Number(block.getFieldValue('SAMPLE'));
 
     if (!Number.isInteger(run) || run < MIN_RUN || run > MAX_RUN) {
         throw new Error(
@@ -103,6 +137,12 @@ window.Blockly.JavaScript.javascriptGenerator.forBlock.digits_parity_recovery = 
                 max: MAX_RUN,
             })
         );
+    }
+    if (!Number.isFinite(percent) || percent <= 0 || percent > 100) {
+        throw new Error(localize('The share ceiling must be a number between 0.1 and 100 %'));
+    }
+    if (!Number.isInteger(sample) || sample < 1 || sample > 1000) {
+        throw new Error(localize('The frequency window must be a whole number between 1 and 1000 ticks'));
     }
 
     // Waiting on this gate never ends the run. The only stop rule the Free Bots templates carry is
@@ -120,8 +160,10 @@ window.Blockly.JavaScript.javascriptGenerator.forBlock.digits_parity_recovery = 
                 } else if (Bot.eoParityReversal(${run}, '${parity}') === 'EVEN') {
                     Bot.purchase('DIGITEVEN', { recovery: true });
                 }
-            } else if (Bot.getLastDigit() ${primary.compare} ${primary.barrier} && Bot.riskCanTrade()) {
+            } else if (Bot.isHottestColdEntry([${primary.digits.join(', ')}], ${percent}, ${sample}) && Bot.riskCanTrade()) {
                 Bot.purchase('${primary.contract}', { barrier: ${primary.barrier} });
+            } else {
+                Bot.sessionJournal('Entry gate waiting · last digit ' + Bot.getLastDigit(), 'info');
             }
         }
     `;

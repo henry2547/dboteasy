@@ -5,22 +5,20 @@
  * entry conditions are met, writes one line into the run panel's Journal — in its own colour — saying
  * the bot is ready and that starting it is the user's confirmation.
  *
- * Each rule mirrors the template's entry gate in `templates.ts`:
- * - bots 8 and 9 are announced when their losing pair (0/1 or 8/9) is at or below 10.2% — the red
- *   (coldest) bar is never required;
- * - every other bot is announced when its share gate (where it has one) and its entry digits/run are
- *   both true.
+ * Every bot now enters on the same rule: the newest digit is the losing-side digit with the highest
+ * share, while all of that contract's losing digits stay at or below the share ceiling. The rule is
+ * read from each template's own `entryHottestCold`, so a notice can never drift from the XML.
  *
  * This only reports readings of ticks already seen: nothing is loaded, bought or started here.
  */
 
-import { areDigitsAtOrBelowShare } from '@/external/bot-skeleton/services/tradeEngine/utils/digit-analysis';
-import { FREE_BOT_TEMPLATES, freeBotById, type FreeBotId } from './templates';
+import { isHottestColdEntry } from '@/external/bot-skeleton/services/tradeEngine/utils/digit-analysis';
+import { FREE_BOT_TEMPLATES, type FreeBotId } from './templates';
 
 /** The bots read the last 1000 ticks; the library watches the same window. */
 export const CONFIRMATION_SAMPLE = 1000;
 /** The bots' share ceiling, in percent — the ceiling their XML gates carry. */
-export const CONFIRMATION_SHARE_CEILING = 10.2;
+export const CONFIRMATION_SHARE_CEILING = 10.3;
 /** Below this many ticks a reading is not a setup yet. */
 export const CONFIRMATION_MIN_TICKS = 30;
 
@@ -31,83 +29,31 @@ export interface ConfirmationNotice {
     message: string;
 }
 
-interface NoticeRule {
-    templateId: FreeBotId;
-    /** Digits the contract loses to; `null` for a bot with no share gate. */
-    pair: [number, number] | null;
-    /** The rest of the entry gate, on top of the share gate. */
-    entry: (digits: number[]) => boolean;
-    /** What the library read on this tick, for the journal line. */
-    reading: (digits: number[]) => string;
-}
-
-const lastDigit = (digits: number[]): number => digits[digits.length - 1];
-
-const newestIs = (digits: number[]): string => `the newest digit is ${lastDigit(digits)}`;
-
-const RULES: NoticeRule[] = [
-    {
-        templateId: 'under8_entry_every_time',
-        pair: [8, 9],
-        entry: digits => [4, 7, 9].includes(lastDigit(digits)),
-        reading: newestIs,
-    },
-    {
-        templateId: 'over1_entry_every_time',
-        pair: [0, 1],
-        entry: digits => [2, 5, 6].includes(lastDigit(digits)),
-        reading: newestIs,
-    },
-    {
-        // Primary leg: the newest digit is above the Over 1 barrier.
-        templateId: 'over1_parity_recovery',
-        pair: null,
-        entry: digits => lastDigit(digits) > 1,
-        reading: digits => `${newestIs(digits)} — above 1`,
-    },
-    {
-        // Bots 8 and 9 are announced on the pair itself; the confirmed-pair pattern is their
-        // own entry trigger, and the red bar is never part of the rule.
-        templateId: 'over1_cold_run_recovery',
-        pair: [0, 1],
-        entry: () => true,
-        reading: () => 'the 0/1 pair is hit',
-    },
-    {
-        templateId: 'under8_cold_run_recovery',
-        pair: [8, 9],
-        entry: () => true,
-        reading: () => 'the 8/9 pair is hit',
-    },
-];
-
-const shareReading = (pair: [number, number] | null): string =>
-    pair ? ` — digits ${pair[0]} and ${pair[1]} at or below ${CONFIRMATION_SHARE_CEILING}%` : '';
-
 /**
  * One notice per bot whose entry conditions the newest ticks satisfy, in library order.
  *
- * Returns an empty list below `CONFIRMATION_MIN_TICKS` — like the scanner, the library does not
- * call a setup from a sample it cannot measure.
+ * Every Free Bots template now enters on the hottest losing digit, so one rule covers the library:
+ * the newest tick ended in the losing digit with the highest share while every losing digit stays at
+ * or below the ceiling. Returns an empty list below `CONFIRMATION_MIN_TICKS`.
  */
 export function collectConfirmationNotices(digits: number[], marketName: string): ConfirmationNotice[] {
     if (digits.length < CONFIRMATION_MIN_TICKS) return [];
 
-    return RULES.filter(rule => {
-        const sharePassed =
-            rule.pair === null ||
-            areDigitsAtOrBelowShare(digits, rule.pair, CONFIRMATION_SHARE_CEILING, CONFIRMATION_SAMPLE);
-        return sharePassed && rule.entry(digits);
-    }).map(rule => {
-        const name = freeBotById(rule.templateId)?.name ?? rule.templateId;
-        const botNumber = FREE_BOT_TEMPLATES.findIndex(template => template.id === rule.templateId) + 1;
-        const reading = `${rule.reading(digits)}${shareReading(rule.pair)}`;
-
+    return FREE_BOT_TEMPLATES.filter(template =>
+        isHottestColdEntry(
+            digits,
+            template.entryHottestCold.digits,
+            CONFIRMATION_SHARE_CEILING,
+            CONFIRMATION_SAMPLE
+        )
+    ).map(template => {
+        const botNumber = FREE_BOT_TEMPLATES.findIndex(item => item.id === template.id) + 1;
+        const losingText = template.entryHottestCold.digits.join(' or ');
         return {
-            templateId: rule.templateId,
+            templateId: template.id,
             botNumber,
-            name,
-            message: `Confirmation needed — Bot ${botNumber} (${name}) on ${marketName}: ${reading}. Load the bot and press Run to confirm.`,
+            name: template.name,
+            message: `Confirmation needed — Bot ${botNumber} (${template.name}) on ${marketName}: the newest digit is the hottest of ${losingText} — digits ${losingText} at or below ${CONFIRMATION_SHARE_CEILING}%. Load the bot and press Run to confirm.`,
         };
     });
 }
