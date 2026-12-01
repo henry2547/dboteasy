@@ -1,11 +1,11 @@
 /**
- * Walk-forward backtest for bots 8 and 9, on ticks the scanner already read.
+ * Walk-forward backtest for bots 5 and 6, on ticks the scanner already read.
  *
- * Every entry decision is made from the ticks up to and including the entry tick — the same gates the
- * loaded bot applies: a confirmed losing pair and both losing digits at or below the adaptive share
- * ceiling (10.2% at its loosest). The red (coldest) bar is not a gate: a losing digit may carry it or
- * not. The outcome is read strictly from the NEXT tick, so no future tick ever informs an earlier
- * decision.
+ * Every entry decision is made from the ticks up to and including the entry tick — the same gate the
+ * loaded bot applies: the newest digit is the hottest losing digit while every losing digit stays at
+ * or below the adaptive share ceiling (10.3% at its loosest). The red (coldest) bar is not a gate: a
+ * losing digit may carry it or not. The outcome is read strictly from the NEXT tick, so no future
+ * tick ever informs an earlier decision.
  *
  * Nothing here predicts a digit: the result is a measurement of what this rule would have done on the
  * sample it was given, with the sample size reported so a thin reading is never mistaken for an edge.
@@ -13,15 +13,14 @@
 
 import {
     adaptiveShareLimit,
-    areDigitsAtOrBelowShare,
-    pairConfirmation,
+    isHottestColdEntry,
 } from '@/external/bot-skeleton/services/tradeEngine/utils/digit-analysis';
-import { BOT_SHARE_CEILING, SETUP_SAMPLE } from './scanner-match';
+import { BOT_SAMPLE, BOT_SHARE_CEILING } from './scanner-match';
 import { FREE_BOT_TEMPLATES, freeBotById, type FreeBotId } from './templates';
 
 export interface BotBacktestResult {
     templateId: FreeBotId;
-    /** Position of the template in the Free Bots library ("Bot 8"). */
+    /** Position of the template in the Free Bots library ("Bot 5"). */
     botNumber: number;
     strategy: 'over1' | 'under8';
     label: string;
@@ -44,14 +43,14 @@ export interface BotBacktestResult {
 }
 
 const LEGS = {
-    over1: { templateId: 'over1_cold_run_recovery' as FreeBotId, pair: [0, 1], set: '0_1', barrier: 1 },
-    under8: { templateId: 'under8_cold_run_recovery' as FreeBotId, pair: [8, 9], set: '8_9', barrier: 8 },
+    over1: { templateId: 'over1_parity_recovery' as FreeBotId, pair: [0, 1], barrier: 1 },
+    under8: { templateId: 'under8_parity_recovery' as FreeBotId, pair: [8, 9], barrier: 8 },
 };
 
 export interface BotBacktestOptions {
-    /** Window the gates read; defaults to the bots' own 100 ticks. */
+    /** Window the gates read; defaults to the bots' own 1000 ticks. */
     sample?: number;
-    /** Ceiling the adaptive ceiling starts from; defaults to the bots' own 10.2%. */
+    /** Ceiling the adaptive ceiling starts from; defaults to the bots' own 10.3%. */
     shareCeiling?: number;
 }
 
@@ -61,7 +60,7 @@ export function backtestColdRunBot(
     options: BotBacktestOptions = {}
 ): BotBacktestResult {
     const leg = LEGS[strategy];
-    const sample = Math.max(2, options.sample ?? SETUP_SAMPLE);
+    const sample = Math.max(2, options.sample ?? BOT_SAMPLE);
     const shareCeiling = options.shareCeiling ?? BOT_SHARE_CEILING;
     const template = freeBotById(leg.templateId);
 
@@ -78,10 +77,7 @@ export function backtestColdRunBot(
         const history = digits.slice(0, index + 1); // the entry tick is the newest tick there
         const ceiling = adaptiveShareLimit(history, shareCeiling, sample);
 
-        const signal =
-            ceiling !== null &&
-            pairConfirmation(history, leg.set) &&
-            areDigitsAtOrBelowShare(history, leg.pair, ceiling, sample);
+        const signal = ceiling !== null && isHottestColdEntry(history, leg.pair, ceiling, sample);
 
         if (!signal) continue;
 

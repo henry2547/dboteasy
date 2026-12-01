@@ -1,15 +1,9 @@
 /**
  * The Free Bots library announces every bot whose entry conditions the live digits meet, so the
- * journal can ask the user for the confirmation that starts it. These tests pin the readings the
- * notices are built from: bots 4 and 5 on their cold losing pair (0/1, 8/9 — red bar irrelevant),
- * the other bots only when their entry digits/run join the share gate.
+ * journal can ask the user for the confirmation that starts it. Every bot now enters on the hottest
+ * losing digit, so these tests pin that one rule across the library: the newest tick must end in the
+ * losing digit with the highest share while the losing digits stay at or below 10.3%.
  */
-
-jest.mock('@/xml/over1_entry_every_time.xml', () => '', { virtual: true });
-jest.mock('@/xml/under8_entry_every_time.xml', () => '', { virtual: true });
-jest.mock('@/xml/parity_recovery_bot.xml', () => '', { virtual: true });
-jest.mock('@/xml/over1_cold_run_recovery.xml', () => '', { virtual: true });
-jest.mock('@/xml/under8_cold_run_recovery.xml', () => '', { virtual: true });
 
 import { CONFIRMATION_MIN_TICKS, collectConfirmationNotices } from '../confirmation-notices';
 
@@ -22,59 +16,58 @@ function sample(counts: number[], newest: number[] = []): number[] {
     return [...digits, ...newest];
 }
 
-/** 100 ticks with digits 8 and 9 reduced to `share` ticks, so the 8/9 pair is cold. */
-const coldHighPair = [10, 10, 10, 10, 10, 10, 10, 10, 2, 2];
-
-/** 100 ticks with digits 0 and 1 reduced to `share` ticks, so the 0/1 pair is cold. */
-const coldLowPair = [2, 2, 12, 12, 12, 12, 12, 12, 12, 12];
-
 const ids = (digits: number[]): string[] =>
     collectConfirmationNotices(digits, 'Volatility 100 Index').map(notice => notice.templateId);
 
 describe('collectConfirmationNotices', () => {
     it('stays silent below the minimum sample', () => {
-        expect(collectConfirmationNotices(new Array(CONFIRMATION_MIN_TICKS - 1).fill(0), 'R_100')).toEqual([]);
+        const digits = sample([2, 2, 2, 2, 2, 2, 2, 2, 2, 2]);
+        expect(digits.length).toBeLessThan(CONFIRMATION_MIN_TICKS);
+        expect(collectConfirmationNotices(digits, 'Volatility 100 Index')).toEqual([]);
     });
 
-    it('announces bot 4 when digits 0 and 1 are at or below 10.2%', () => {
-        const notices = collectConfirmationNotices(sample(coldLowPair), 'Volatility 100 Index');
-        const bot4 = notices.find(notice => notice.templateId === 'over1_cold_run_recovery');
+    it('announces both Over 1 bots when the newest digit is the hottest of the cold 0/1 pair', () => {
+        // 0 and 1 stay at 2% each, and the newest tick is 0 — the hotter of the two.
+        const digits = sample([2, 2, 12, 12, 12, 12, 12, 12, 12, 12], [0]);
+        const found = ids(digits);
 
-        expect(bot4).toBeDefined();
-        expect(bot4?.botNumber).toBe(4);
-        expect(bot4?.message).toContain('Confirmation needed');
-        expect(bot4?.message).toContain('digits 0 and 1 at or below 10.2%');
+        expect(found).toContain('over1_hottest_entry');
+        expect(found).toContain('over1_parity_recovery');
+        expect(found).not.toContain('under8_hottest_entry');
     });
 
-    it('announces bot 5 when digits 8 and 9 are at or below 10.2%', () => {
-        const notices = collectConfirmationNotices(sample(coldHighPair), 'Volatility 100 Index');
-        const bot5 = notices.find(notice => notice.templateId === 'under8_cold_run_recovery');
+    it('announces the Under 8 bots when the newest digit is the hottest of the cold 8/9 pair', () => {
+        const digits = sample([13, 13, 12, 12, 13, 13, 12, 12, 0, 0], [9]);
+        const found = ids(digits);
 
-        expect(bot5?.botNumber).toBe(5);
-        expect(bot5?.message).toContain('the 8/9 pair is hit');
+        expect(found).toContain('under8_hottest_entry');
+        expect(found).toContain('under8_parity_recovery');
+        expect(found).not.toContain('over1_hottest_entry');
     });
 
-    it('announces the confirmed-pair bots even when a losing digit carries the red bar', () => {
-        // 0 and 1 are the coldest digits (2% each), so both carry the red bar — still a notice.
-        expect(ids(sample(coldLowPair))).toContain('over1_cold_run_recovery');
-        expect(ids(sample(coldHighPair))).toContain('under8_cold_run_recovery');
+    it('stays silent when a losing digit is above the ceiling', () => {
+        // 0 and 1 both sit above 10.3%, so no Over 1 bot may be announced.
+        const digits = sample([13, 13, 12, 12, 12, 12, 12, 12, 13, 13], [0]);
+        expect(ids(digits)).not.toContain('over1_hottest_entry');
     });
 
-    it('never announces bot 4 while digits 0 and 1 stay hot', () => {
-        const hot = sample([20, 20, 10, 10, 10, 10, 10, 10, 10, 10]);
-        expect(ids(hot)).not.toContain('over1_cold_run_recovery');
+    it('stays silent when the newest digit is not the hottest losing digit', () => {
+        // 0 is hotter than 1, but the newest tick ended in 1.
+        const digits = sample([4, 2, 12, 12, 12, 12, 12, 12, 12, 12], [1]);
+        expect(ids(digits)).not.toContain('over1_hottest_entry');
     });
 
-    it('announces bot 1 only when the newest digit is 4, 7 or 9 and 8/9 are cold', () => {
-        const hit = sample(coldHighPair, [4]);
-        const missed = sample(coldHighPair, [5]);
+    it('names the bot, its number and the reading in the message', () => {
+        const digits = sample([2, 2, 12, 12, 12, 12, 12, 12, 12, 12], [0]);
+        const notice = collectConfirmationNotices(digits, 'Volatility 100 Index').find(
+            item => item.templateId === 'over1_hottest_entry'
+        );
 
-        expect(ids(hit)).toContain('under8_entry_every_time');
-        expect(ids(missed)).not.toContain('under8_entry_every_time');
-    });
-
-    it('announces bot 2 when the newest digit is 2, 5 or 6 and 0/1 are cold', () => {
-        expect(ids(sample(coldLowPair, [6]))).toContain('over1_entry_every_time');
-        expect(ids(sample(coldLowPair, [7]))).not.toContain('over1_entry_every_time');
+        expect(notice?.botNumber).toBe(1);
+        expect(notice?.name).toBe('Over 1 — Hottest Losing Digit');
+        expect(notice?.message).toContain('Bot 1');
+        expect(notice?.message).toContain('Volatility 100 Index');
+        expect(notice?.message).toContain('10.3%');
+        expect(notice?.message).toContain('press Run to confirm');
     });
 });

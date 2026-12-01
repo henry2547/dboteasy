@@ -1,8 +1,9 @@
 /**
  * Trade-condition alerts for the market scan.
  *
- * A scanned market raises an alert for every bot whose rule the sample satisfies — bot 8 (Over 1:
- * digits 0 and 1 at or below 10.2%) and bot 9 (Under 8: digits 8 and 9 at or below 10.2%). The messages are built
+ * A scanned market raises an alert for every bot whose rule the sample satisfies — bot 5 (Over 1 and
+ * Even/Odd on recovery: digits 0 and 1 at or below 10.3%) and bot 6 (Under 8 and Even/Odd on
+ * recovery: digits 8 and 9 at or below 10.3%). The messages are built
  * from the scan's own digits through `matchFreeBotSetups`, so an alert can never name a bot the row
  * would not offer.
  *

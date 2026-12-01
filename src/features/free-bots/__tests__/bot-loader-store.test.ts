@@ -6,13 +6,10 @@
  * presented as ready.
  */
 
-jest.mock('@/xml/over1_entry_every_time.xml', () => '', { virtual: true });
-jest.mock('@/xml/under8_entry_every_time.xml', () => '', { virtual: true });
-
 import { botLoaderStore } from '../bot-loader-store';
 import { freeBotById } from '../templates';
 
-const template = freeBotById('over1_entry_every_time')!;
+const template = freeBotById('over1_hottest_entry')!;
 
 const request = () => ({
     template,

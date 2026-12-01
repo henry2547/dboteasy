@@ -38,6 +38,23 @@ export const TradingCategories = () => (
                         </Shadow>
                     </Value>
                 </Block>
+                {/* The Over 1 / Over 2 / Under 7 / Under 8 entry: the newest digit is the hottest of
+                    the digits the contract loses to, all of them at or below the share ceiling. */}
+                <Block type='digits_hottest_cold'>
+                    <Field name='FIRST'>0</Field>
+                    <Field name='SECOND'>1</Field>
+                    <Field name='THIRD'>none</Field>
+                    <Value name='PERCENT'>
+                        <Shadow type='math_number'>
+                            <Field name='NUM'>10.3</Field>
+                        </Shadow>
+                    </Value>
+                    <Value name='SAMPLE'>
+                        <Shadow type='math_number'>
+                            <Field name='NUM'>1000</Field>
+                        </Shadow>
+                    </Value>
+                </Block>
                 <Block type='digits_frequency'>
                     <Field name='DIGIT'>3</Field>
                     <Value name='SAMPLE'>
@@ -121,16 +138,8 @@ export const TradingCategories = () => (
                     <Field name='PRIMARY'>over_1</Field>
                     <Field name='PARITY'>both</Field>
                     <Field name='RUN'>2</Field>
-                </Block>
-                {/* The observed pair setup with the Even/Odd reversal after a loss: the pair stays
-                    under 10.2% with no red bar, is confirmed a few ticks later, then a settled loss
-                    reverses on the same market. */}
-                <Block type='digits_cold_run_recovery'>
-                    <Field name='PRIMARY'>over_1</Field>
-                    <Field name='PERCENT'>10.2</Field>
-                    <Field name='SAMPLE'>100</Field>
-                    <Field name='PARITY'>both</Field>
-                    <Field name='REVERSAL'>2</Field>
+                    <Field name='PERCENT'>10.3</Field>
+                    <Field name='SAMPLE'>1000</Field>
                 </Block>
                 {/* Even/Odd strategy: configure the window it reads, then the conditions above the
                     two entries. Every value is the engine call the block generates. */}

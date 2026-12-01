@@ -171,7 +171,9 @@ interface EntryCondition {
     matchDigit: string | null;
     /** Every digit an `entry is 5 or 6` gate accepts, when the gate ORs `last digit = d` compares. */
     entryDigits?: string[];
-    /** Set when the gate is a run of high/low digits (`digits_high_run`). */
+    /** The hottest-losing-digit gate (`digits_hottest_cold`). */
+    hottestCold?: { digits: number[]; percent: number; sample: number };
+    /** Newest digits in a row the entry needs (`digits_high_run`). */
     run?: { mode: string; digit: string; count: string } | null;
     purchaseContract: string | null;
     hasPurchase: boolean;
@@ -216,15 +218,17 @@ export function findEntryCondition(doc: Document): EntryCondition | null {
 
     // The parity-recovery and cold-run recovery blocks buy both legs themselves, so there is no
     // `purchase` block to gate.
-    const recoveryBlock =
-        beforePurchase.querySelector('block[type="digits_parity_recovery"]') ??
-        beforePurchase.querySelector('block[type="digits_cold_run_recovery"]');
+    const recoveryBlock = beforePurchase.querySelector('block[type="digits_parity_recovery"]');
     if (recoveryBlock) {
         const primary = fieldValue(recoveryBlock, 'PRIMARY');
         const leg =
             primary === 'under_8'
                 ? { contract: 'DIGITUNDER', prediction: 8 }
-                : { contract: 'DIGITOVER', prediction: 1 };
+                : primary === 'under_7'
+                  ? { contract: 'DIGITUNDER', prediction: 7 }
+                  : primary === 'over_2'
+                    ? { contract: 'DIGITOVER', prediction: 2 }
+                    : { contract: 'DIGITOVER', prediction: 1 };
         return {
             operator: null,
             trigger: null,
@@ -240,6 +244,31 @@ export function findEntryCondition(doc: Document): EntryCondition | null {
                 parity: fieldValue(recoveryBlock, 'PARITY') ?? 'both',
             },
         };
+    }
+
+    // "Newest digit is the hottest losing digit": one digit block answers the whole entry rule, so
+    // the gate carries no `last_digit` compare to read.
+    const hottest = beforePurchase.querySelector('block[type="digits_hottest_cold"]');
+    if (hottest) {
+        const digits = ['FIRST', 'SECOND', 'THIRD']
+            .map(name => fieldValue(hottest, name))
+            .filter((digit): digit is string => !!digit && digit !== 'none')
+            .map(Number);
+        const percent = hottest.querySelector('value[name="PERCENT"] shadow field[name="NUM"]')?.textContent?.trim();
+        const sample = hottest.querySelector('value[name="SAMPLE"] shadow field[name="NUM"]')?.textContent?.trim();
+        const purchase = gatePurchase(hottest);
+        if (digits.length && percent && sample) {
+            return {
+                operator: null,
+                trigger: null,
+                parity: null,
+                matchMode: null,
+                matchDigit: null,
+                hottestCold: { digits, percent: Number(percent), sample: Number(sample) },
+                purchaseContract: fieldValue(purchase, 'PURCHASE_LIST'),
+                hasPurchase: !!purchase,
+            };
+        }
     }
 
     const compares = blocksOfType(beforePurchase, 'logic_compare');
@@ -586,7 +615,6 @@ export function inspectFreeBotXml(
             'eo_buy_odd',
             'eo_journal_reverse',
             'digits_parity_recovery',
-            'digits_cold_run_recovery',
         ];
         const found_buys = buying_types.filter(type => doc.querySelector(`block[type="${type}"]`));
         const trade_again = blocksOfType(doc, 'trade_again').length;
@@ -719,6 +747,15 @@ export function inspectFreeBotXml(
     const expectsMatch = template.strategy === 'matches' || template.strategy === 'differs';
 
     const entryMatchesTemplate = (condition: EntryCondition): boolean => {
+        if (template.entryHottestCold) {
+            const found = condition.hottestCold;
+            return (
+                !!found &&
+                found.digits.join(',') === template.entryHottestCold.digits.join(',') &&
+                found.percent === template.entryHottestCold.percent &&
+                found.sample === template.entryHottestCold.sample
+            );
+        }
         if (template.entryRun) {
             return (
                 condition.run?.mode === template.entryRun.mode &&
@@ -775,9 +812,11 @@ export function inspectFreeBotXml(
                       ? `Last digit ${entry.parity}`
                       : entry.matchMode
                         ? `Last digit ${entry.matchMode} ${entry.matchDigit}`
-                        : entry.run
-                          ? `Last ${entry.run.count} digits ${entry.run.mode.replace(/_/g, ' ')} ${entry.run.digit}`
-                          : entry.entryDigits?.length
+                        : entry.hottestCold
+                          ? `Hottest of digits ${entry.hottestCold.digits.join(' / ')} at or below ${entry.hottestCold.percent}%`
+                          : entry.run
+                            ? `Last ${entry.run.count} digits ${entry.run.mode.replace(/_/g, ' ')} ${entry.run.digit}`
+                            : entry.entryDigits?.length
                             ? `Last digit ${entry.entryDigits.join(' or ')}`
                             : `Last digit ${entry.operator} ${entry.trigger}`
               } → purchase ${entry.purchaseContract ?? '—'}`

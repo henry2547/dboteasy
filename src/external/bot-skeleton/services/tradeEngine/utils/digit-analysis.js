@@ -318,6 +318,45 @@ export const areDigitsAtOrBelowShare = (digits, wanted, percent, sample) =>
     digitsShareGate(digits, wanted, percent, sample, (hits, limit) => hits <= limit);
 
 /**
+ * The losing digit an Over/Under entry waits for: the digit in `wanted` with the highest share of the
+ * newest `sample` ticks, counting only digits at or below `percent`. A tie keeps the higher digit.
+ * Answers `-1` when no candidate is cold enough, so an entry gate can never fire on a hot digit.
+ */
+export const hottestColdDigit = (digits, wanted, percent, sample) => {
+    const window = lastDigitsOfSample(digits, sample);
+    if (!window.length) return -1;
+
+    const threshold = Number(percent);
+    if (!Number.isFinite(threshold)) return -1;
+
+    const list = (Array.isArray(wanted) ? wanted : [wanted]).map(value => Number(value));
+    if (!list.length || list.some(digit => !Number.isInteger(digit) || digit < 0 || digit > 9)) return -1;
+
+    return list.reduce(
+        (best, digit) => {
+            const hits = window.filter(value => value === digit).length;
+            // Above the ceiling is not a losing side the entry may use.
+            if (hits * 100 > threshold * window.length) return best;
+            if (best.digit === -1 || hits > best.hits || (hits === best.hits && digit > best.digit)) {
+                return { digit, hits };
+            }
+            return best;
+        },
+        { digit: -1, hits: -1 }
+    ).digit;
+};
+
+/**
+ * True when the newest tick ended in the hottest losing digit of `wanted` (see `hottestColdDigit`) —
+ * the entry rule of the Over 1 / Over 2 / Under 7 / Under 8 bots.
+ */
+export const isHottestColdEntry = (digits, wanted, percent, sample) => {
+    const newest = lastDigitsOfSample(digits, 1)[0];
+    if (newest === undefined) return false;
+    return newest === hottestColdDigit(digits, wanted, percent, sample);
+};
+
+/**
  * Share of ticks whose digit equals the previous tick's digit, in percent. The first tick has no
  * predecessor, so a window below two ticks has nothing to measure and reports 0.
  */

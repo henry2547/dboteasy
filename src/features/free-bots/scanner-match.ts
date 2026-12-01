@@ -3,14 +3,14 @@
  *
  * The scanner ranks every volatility market on its own scanned digits and offers exactly the bots
  * whose rule those digits satisfy:
- * - Bot 4 — Over 1, Confirmed 0/1 Pair: digits **0 and 1 both at or below 10.2%** of the sample.
- * - Bot 5 — Under 8, Confirmed 8/9 Pair: digits **8 and 9 both at or below 10.2%** of the sample.
+ * - Bot 5 — Over 1 and Even/Odd on recovery: digits **0 and 1 both at or below 10.3%**.
+ * - Bot 6 — Under 8 and Even/Odd on recovery: digits **8 and 9 both at or below 10.3%**.
  *
  * A market can satisfy both rules at once, so the match returns every rule that holds — each with
  * the bot that trades it — instead of forcing one strategy onto the row by its score.
  *
- * The red (coldest) bar is reported as evidence only: the bots do not require it, so a losing digit
- * may carry it or not. What arms them is the confirmed losing pair.
+ * The red (coldest) bar is reported as evidence only: the bots do not require it. What arms them is
+ * the entry trigger — the newest digit is the hottest of the losing pair while both stay cold.
  *
  * These are observations about the ticks already seen — never a prediction of the next tick.
  */
@@ -18,7 +18,7 @@
 import {
     adaptiveShareLimit,
     digitBarState,
-    pairConfirmation,
+    isHottestColdEntry,
 } from '@/external/bot-skeleton/services/tradeEngine/utils/digit-analysis';
 import { calculateStatisticsFromDigits } from '@/features/digits/statistics';
 import { FREE_BOT_TEMPLATES, freeBotById, type FreeBotId } from './templates';
@@ -26,11 +26,13 @@ import { FREE_BOT_TEMPLATES, freeBotById, type FreeBotId } from './templates';
 /** Below this many ticks the scan cannot judge a setup. */
 export const MIN_SETUP_SAMPLE = 30;
 /** The scanner's own rule: a losing digit has to stay at or below this share of the sample. */
-export const SETUP_SHARE_CEILING = 10.2;
+export const SETUP_SHARE_CEILING = 10.3;
 /** The bots' configured share ceiling — the loosest the adaptive ceiling ever gets at run time. */
-export const BOT_SHARE_CEILING = 10.2;
+export const BOT_SHARE_CEILING = 10.3;
 /** Window the bots read the digit bars over. */
 export const SETUP_SAMPLE = 100;
+/** Window the bots read the losing digits and the hottest digit over. */
+export const BOT_SAMPLE = 1000;
 
 export interface FreeBotSetupCondition {
     id: string;
@@ -46,7 +48,7 @@ export interface FreeBotSetupEvidence {
 
 export interface FreeBotSetup {
     templateId: FreeBotId;
-    /** Position of the template in the Free Bots library, so the UI can say "Bot 4". */
+    /** Position of the template in the Free Bots library, so the UI can say "Bot 5". */
     botNumber: number;
     name: string;
     strategy: 'over1' | 'under8';
@@ -55,7 +57,7 @@ export interface FreeBotSetup {
     prediction: number;
     /** Every statistical condition for the setup holds. */
     ready: boolean;
-    /** The bots' own entry trigger is set on the latest scanned ticks. */
+    /** The bots' own entry trigger is set on the latest scanned tick. */
     armed: boolean;
     conditions: FreeBotSetupCondition[];
     reason: string;
@@ -72,27 +74,23 @@ interface StrategyRule {
     templateId: FreeBotId;
     /** The two digits the contract loses to, in ascending order. */
     pair: [number, number];
-    /** The pair set the bots' confirmation read uses. */
-    set: '0_1' | '8_9';
     contractType: 'DIGITOVER' | 'DIGITUNDER';
     barrier: number;
 }
 
-/** Bot 4 and bot 5, in library order. */
+/** The two Even/Odd recovery bots, in library order. */
 const RULES: StrategyRule[] = [
     {
         strategy: 'over1',
-        templateId: 'over1_cold_run_recovery',
+        templateId: 'over1_parity_recovery',
         pair: [0, 1],
-        set: '0_1',
         contractType: 'DIGITOVER',
         barrier: 1,
     },
     {
         strategy: 'under8',
-        templateId: 'under8_cold_run_recovery',
+        templateId: 'under8_parity_recovery',
         pair: [8, 9],
-        set: '8_9',
         contractType: 'DIGITUNDER',
         barrier: 8,
     },
@@ -121,9 +119,8 @@ function buildSetup(
 
     const redBarDigit = rule.pair.find(digit => digitBarState(digits, digit, SETUP_SAMPLE) === 'coldest') ?? null;
     const latestDigit = digits.length ? digits[digits.length - 1] : null;
-    // The red (coldest) bar is not a condition: a losing digit may carry it or not, so the
-    // confirmed pair alone arms the bot.
-    const armed = pairConfirmation(digits, rule.set);
+    // The red (coldest) bar is not a condition: what arms the bot is the entry trigger itself.
+    const armed = isHottestColdEntry(digits, rule.pair, BOT_SHARE_CEILING, BOT_SAMPLE);
     const adaptiveCeiling = adaptiveShareLimit(digits, BOT_SHARE_CEILING, SETUP_SAMPLE);
     const botNumber = botNumberFor(rule.templateId);
     const strategyLabel = rule.strategy === 'over1' ? 'Over 1' : 'Under 8';
@@ -147,8 +144,8 @@ function buildSetup(
 
     const reason = sharePassed
         ? armed
-            ? `Bot ${botNumber} (${strategyLabel}) conditions met — its entry trigger is set right now: a confirmed ${first}/${second} pair.`
-            : `Bot ${botNumber} (${strategyLabel}) conditions met — the bot waits for a confirmed ${first}/${second} pair. Red bar now: ${redBarText} (not required).`
+            ? `Bot ${botNumber} (${strategyLabel}) conditions met — its entry trigger is set right now: the newest digit is the hottest of ${pairText}.`
+            : `Bot ${botNumber} (${strategyLabel}) conditions met — the bot waits for the newest digit to be the hottest of ${pairText}. Red bar now: ${redBarText} (not required).`
         : `No bot ${botNumber} setup: ${conditions
               .filter(condition => !condition.passed)
               .map(condition => condition.label.toLowerCase())
