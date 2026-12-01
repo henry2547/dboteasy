@@ -64,7 +64,7 @@ describe('Free Bots templates', () => {
         expect(known.size).toBeGreaterThan(50);
     });
 
-    it('ships the four hottest-digit bots and the two recovery bots', () => {
+    it('ships the four hottest-digit bots, the two recovery bots and the every-tick bot', () => {
         expect(FREE_BOT_TEMPLATES.map(template => template.id)).toEqual([
             'over1_hottest_entry',
             'over2_hottest_entry',
@@ -72,8 +72,9 @@ describe('Free Bots templates', () => {
             'under8_hottest_entry',
             'over1_parity_recovery',
             'under8_parity_recovery',
+            'over1_every_tick',
         ]);
-        expect(entryBots.map(template => template.strategy)).toEqual(['over1', 'over2', 'under7', 'under8']);
+        expect(entryBots.map(template => template.strategy)).toEqual(['over1', 'over2', 'under7', 'under8', 'over1']);
     });
 
     it.each(FREE_BOT_TEMPLATES)('$name passes the loader inspection', template => {
@@ -196,6 +197,45 @@ describe('Free Bots templates', () => {
 
             expect({ template: template.id, tick: !!tick }).toEqual({ template: template.id, tick: true });
             expect(tick!.getAttribute('id')).toBeTruthy();
+        });
+    });
+
+    it.each(entryBots)('$name keeps its entry live after the first trade', template => {
+        // The run-once `freebot:entered` flag is ORed with the digit rule, so once the bot has
+        // entered it trades on every tick instead of waiting for the hottest losing digit again.
+        const doc = docOf(template);
+        const gate = doc.querySelector('block[type="before_purchase"] block[type="controls_if"][id$="-entry"]');
+        const condition = gate?.querySelector(':scope > value[name="IF0"] > block[type="logic_operation"]');
+
+        expect(condition?.querySelector('field[name="OP"]')?.textContent).toBe('OR');
+        expect(condition?.querySelector('value[name="A"] field[name="VAR"]')?.textContent).toBe('freebot:entered');
+        expect(condition?.querySelector('value[name="B"] block[type="digits_hottest_cold"]')).not.toBeNull();
+
+        // The flag is set on the confirmed purchase, before the journal line and the buy.
+        const setter = gate?.querySelector('statement[name="DO0"] block[type="variables_set"]');
+        expect(setter?.querySelector('field[name="VAR"]')?.textContent).toBe('freebot:entered');
+        expect(setter?.querySelector('next block[type="notify"] next block[type="purchase"]')).not.toBeNull();
+    });
+
+    it('fills the Run-on-every-tick block only on the every-tick bot', () => {
+        FREE_BOT_TEMPLATES.forEach(template => {
+            const doc = docOf(template);
+            const tick = Array.from(doc.documentElement.children).find(
+                child => child.tagName === 'block' && child.getAttribute('type') === 'tick_analysis'
+            )!;
+            const stack = tick.querySelector('statement[name="TICKANALYSIS_STACK"] > block');
+
+            // The block sits outside every root block, which is what makes the engine call it per tick.
+            expect(tick.parentElement?.tagName).toBe('xml');
+            if (template.armOnEveryTick) {
+                expect({ template: template.id, stack: stack?.getAttribute('type') }).toEqual({
+                    template: template.id,
+                    stack: 'controls_if',
+                });
+                expect(stack!.querySelector('block[type="digits_hottest_cold"]')).not.toBeNull();
+            } else {
+                expect({ template: template.id, stack }).toEqual({ template: template.id, stack: null });
+            }
         });
     });
 

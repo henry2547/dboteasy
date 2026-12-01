@@ -12,6 +12,12 @@
  * genuine tick, which is what makes the bot keep evaluating the market between trades. The trading
  * mode itself is CONTINUOUS, so one confirmed entry keeps trading until the take profit, the stop
  * loss or the frequency-limit stop ends the run.
+ *
+ * The entry stays live from the first confirmed entry on: the run-once `freebot:entered` flag is
+ * ORed with the hottest-losing-digit rule, so after one entry the bot trades on every tick instead
+ * of waiting for the hottest losing digit to be the newest digit again. `armOnEveryTick` fills the
+ * `tick_analysis` stack, so that variant re-reads the entry rule on every tick instead of leaving
+ * the block empty.
  */
 
 export interface DigitBotConfig {
@@ -33,6 +39,8 @@ export interface DigitBotConfig {
     percent: number;
     /** Frequency window, in ticks. */
     sample: number;
+    /** Fill the "Run on every tick" stack so the entry rule is re-read on every tick. */
+    armOnEveryTick?: boolean;
 }
 
 const money = (value: number) => String(value);
@@ -101,8 +109,13 @@ function buildXml(config: DigitBotConfig): string {
     const stopGuardReason = `${contractName} stopped: a losing digit is above ${percent}% of the last ${sample} ticks`;
 
     // ── Run once at start ────────────────────────────────────────────────────────────────────────
+    // `freebot:entered` is the run-once flag that keeps the entry live after the first confirmed
+    // trade; the parity bots hold their own two legs and never read it.
     const initialisation = [
         write('initialised', 'initialised', `<block type="logic_boolean" id="${p}-initialised-true"><field name="BOOL">TRUE</field></block>`),
+        ...(isParityRecoveryConfig(config)
+            ? []
+            : [write('entered', 'entered', `<block type="logic_boolean" id="${p}-entered-off"><field name="BOOL">FALSE</field></block>`)]),
         write('stake', 'stake', number('base-stake', stake)),
         write('profit', 'profit', number('zero-profit', 0)),
         write('stop', 'stop', `<block type="logic_boolean" id="${p}-stop-off"><field name="BOOL">FALSE</field></block>`),
@@ -151,11 +164,30 @@ function buildXml(config: DigitBotConfig): string {
         'notice'
     )}</value></block></next></block>`;
 
-    const strategyEntry = `<block type="controls_if" id="${p}-strategy-entry"><mutation else="1"></mutation><value name="IF0"><block type="logic_operation" id="${p}-strategy-guards"><field name="OP">AND</field><value name="A">${coldGuards}</value><value name="B">${sessionGuards}</value></block></value><statement name="DO0">${confirmedNotify}</statement><statement name="ELSE">${strategyWaitNotify}</statement></block>`;
+    // The flag that keeps the entry live is set on the first confirmed purchase — after the session
+    // guards, right before the journal line and the buy — so a tick that cannot trade never arms it.
+    const markEntered = write(
+        'entered-on',
+        'entered',
+        `<block type="logic_boolean" id="${p}-entered-on"><field name="BOOL">TRUE</field></block>`
+    );
 
-    const entryGate = `<block type="controls_if" id="${p}-entry"><mutation else="1"></mutation><value name="IF0"><block type="digits_hottest_cold" id="${p}-entry-hottest"><field name="FIRST">${losing[0]}</field><field name="SECOND">${losing[1]}</field><field name="THIRD">${third}</field><value name="PERCENT">${shadowNumber(
+    const strategyEntry = `<block type="controls_if" id="${p}-strategy-entry"><mutation else="1"></mutation><value name="IF0"><block type="logic_operation" id="${p}-strategy-guards"><field name="OP">AND</field><value name="A">${coldGuards}</value><value name="B">${sessionGuards}</value></block></value><statement name="DO0">${sequence(
+        [markEntered, confirmedNotify]
+    )}</statement><statement name="ELSE">${strategyWaitNotify}</statement></block>`;
+
+    // The entry stays live once it has fired: `freebot:entered` is ORed with the digit rule, so the
+    // bot keeps trading on every tick instead of waiting for the hottest losing digit to be the
+    // newest digit again. The flag is set by the first purchase (and, on the every-tick bot, by the
+    // "Run on every tick" stack as soon as the rule holds).
+    const entryRule = `<block type="digits_hottest_cold" id="${p}-entry-hottest"><field name="FIRST">${losing[0]}</field><field name="SECOND">${losing[1]}</field><field name="THIRD">${third}</field><value name="PERCENT">${shadowNumber(
         percent
-    )}</value><value name="SAMPLE">${shadowNumber(sample)}</value></block></value><statement name="DO0">${strategyEntry}</statement><statement name="ELSE">${waitJoin}</statement></block>`;
+    )}</value><value name="SAMPLE">${shadowNumber(sample)}</value></block>`;
+    const entryCondition = `<block type="logic_operation" id="${p}-entry-live"><field name="OP">OR</field><value name="A">${read(
+        'entry-entered',
+        'entered'
+    )}</value><value name="B">${entryRule}</value></block>`;
+    const entryGate = `<block type="controls_if" id="${p}-entry"><mutation else="1"></mutation><value name="IF0">${entryCondition}</value><statement name="DO0">${strategyEntry}</statement><statement name="ELSE">${waitJoin}</statement></block>`;
 
     const parityRecovery = `<block type="digits_parity_recovery" id="${p}-parity-recovery"><field name="PRIMARY">${
         barrier === 1 ? 'over_1' : barrier === 2 ? 'over_2' : barrier === 7 ? 'under_7' : 'under_8'
@@ -235,7 +267,28 @@ function buildXml(config: DigitBotConfig): string {
     )}</statement></block>`;
 
     // The every-tick hook: the engine calls this stack on every genuine tick, outside any root block.
-    const tickAnalysis = `<block type="tick_analysis" id="${p}-tick-analysis" x="0" y="900"><statement name="TICKANALYSIS_STACK"></statement></block>`;
+    // The every-tick bot reads the digit rule here: the first tick that satisfies it arms the run and
+    // journals it, and `before_purchase` then trades continuously off that flag.
+    const tickStack = config.armOnEveryTick
+        ? `<block type="controls_if" id="${p}-tick-arm"><value name="IF0"><block type="logic_operation" id="${p}-tick-arm-check"><field name="OP">AND</field><value name="A"><block type="logic_negate" id="${p}-tick-not-entered"><value name="BOOL">${read(
+              'tick-entered',
+              'entered'
+          )}</value></block></value><value name="B"><block type="digits_hottest_cold" id="${p}-tick-hottest"><field name="FIRST">${losing[0]}</field><field name="SECOND">${losing[1]}</field><field name="THIRD">${third}</field><value name="PERCENT">${shadowNumber(
+              percent
+          )}</value><value name="SAMPLE">${shadowNumber(sample)}</value></block></value></block></value><statement name="DO0">${sequence(
+              [
+                  write(
+                      'tick-entered-on',
+                      'entered',
+                      `<block type="logic_boolean" id="${p}-tick-entered-on"><field name="BOOL">TRUE</field></block>`
+                  ),
+                  `<block type="notify" id="${p}-tick-armed-notify"><field name="NOTIFICATION_TYPE">success</field><field name="NOTIFICATION_SOUND">silent</field><value name="MESSAGE">${shadowText(
+                      `Armed on every tick · digits ${losingText} at or below ${percent}% — trading ${contractName} continuously`
+                  )}</value></block>`,
+              ]
+          )}</statement></block>`
+        : '';
+    const tickAnalysis = `<block type="tick_analysis" id="${p}-tick-analysis" x="0" y="900"><statement name="TICKANALYSIS_STACK">${tickStack}</statement></block>`;
 
     // The trade-options mutation is what creates the prediction input; without `has_prediction="true"`
     // Blockly drops the `<value name="PREDICTION">` on load and the workspace reports no barrier.
@@ -255,6 +308,11 @@ function buildXml(config: DigitBotConfig): string {
     <variable type="" id="freebot-won" islocal="false" iscloud="false">freebot:won</variable>
     <variable type="" id="freebot-stop" islocal="false" iscloud="false">freebot:stop</variable>
     <variable type="" id="freebot-initialised" islocal="false" iscloud="false">freebot:initialised</variable>
+    ${
+        isParityRecoveryConfig(config)
+            ? ''
+            : '<variable type="" id="freebot-entered" islocal="false" iscloud="false">freebot:entered</variable>'
+    }
     <variable type="" id="freebot-take-profit" islocal="false" iscloud="false">freebot:take-profit</variable>
     <variable type="" id="freebot-stop-loss" islocal="false" iscloud="false">freebot:stop-loss</variable>
     <variable type="" id="freebot-reset-stake" islocal="false" iscloud="false">freebot:reset-stake</variable>

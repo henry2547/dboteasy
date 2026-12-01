@@ -238,10 +238,22 @@ shared lab feed through `useDigitsLabContext()`, so it scans the same markets th
   statement level, where Blockly ignores it and drops every block behind it — that is how the
   90-block `over1_parity_recovery` template loaded as 33 blocks (the canvas kept only the first
   block of each chain, so the stake, take profit, stop loss and the whole after-purchase branch were
-  missing). The current counts are **125** for the Over 1 / Under 8 hottest-digit bots, **135** for
-  Over 2 / Under 7 and **90** for both parity-recovery bots. `templates.test.ts` ("nests every
+  missing). The current counts are **131** for the Over 1 / Under 8 hottest-digit bots, **141** for
+  Over 2 / Under 7, **142** for the every-tick bot and **90** for both parity-recovery bots.
+  `templates.test.ts` ("nests every
   connection inside its block") fails on a stranded `<next>`/`<statement>`/`<value>`, and the
   loaded-bot banner shows the canvas count next to the template's, so a partial load is visible.
+- **The entry stays live after the first trade.** Every hottest-digit bot (1–4 and 7) ORs the run-once
+  `freebot:entered` flag with its `digits_hottest_cold` rule and sets that flag on the first confirmed
+  purchase (right after the session guards, before the journal line and the buy), so after one entry
+  the bot buys on every tick instead of waiting for the hottest losing digit to be the newest digit
+  again. The frequency-limit stop guard, the risk guard, the open-contract check and the 250-trade cap
+  still gate every tick, and the flag is only seeded in templates that read it (the parity bots do
+  not). Bot 7 (`over1_every_tick`, "Over 1 — Runs on Every Tick") is the same skeleton with the
+  **Run on every tick** block (`tick_analysis`, placed outside every root block) filled in: its stack
+  re-reads the digit rule on each tick, arms the run the first time it holds and journals one
+  `Armed on every tick · …` line. `templates.test.ts` pins the OR gate, the setter, and that only that
+  template fills the tick stack.
 - **Block-count guard:** `inspectFreeBotXml().blockCount` is the number Blockly will hold on the canvas
   (`block` + `shadow` elements, minus a shadow replaced by a real block in the same `<value>`), currently
   **132** for each `*_entry_every_time` template (one `digits_frequency` "losing digit stays cold"
@@ -283,11 +295,11 @@ shared lab feed through `useDigitsLabContext()`, so it scans the same markets th
   working templates use. Keep `trade_again` the last block of any stack, and reach for
   `python3 -c` / a scratch `Blockly.Workspace` check on `trade_again`'s `<next>` before shipping an
   asset: the unit tests read block TYPES and counts, so this shape loads "fine" on paper.
-- **Free Bots library (five templates).** `templates.ts` describes every asset in `src/xml/`: the two
+- **Free Bots library (seven templates).** `templates.ts` describes every asset in `src/xml/`: the two
   uploaded files (`*_entry_every_time`) and the three derived bots (`over1_parity_recovery`,
   `over1_cold_run_recovery`, `under8_cold_run_recovery`). The four bots that used to sit between them
   (both `*_two_*_digits` variants, `even_odd_window` and the two-leg `over1_under6_recovery`) were
-  removed with their XML assets, so the library is numbered 1–5 and the scanner's cold-pair bots are
+  removed with their XML assets, so the library is numbered 1–7 and the scanner's cold-pair bots are
   **bot 4** and **bot 5**. `templates.test.ts` ("gates on all four block groups") still maps every
   `obs_*` type in the parity-recovery asset through the catalogue's `GROUP_OF_CATEGORY` and fails
   unless all four `GROUPS` ids contribute — so a template cannot silently drop back to one group. The
