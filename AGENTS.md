@@ -232,6 +232,16 @@ shared lab feed through `useDigitsLabContext()`, so it scans the same markets th
   the loaded/active account not to have changed, and Start stays disabled until validation passes.
   A real account needs a second, explicit **Confirm real-account start** click; Demo starts directly.
   The banner never claims "Running" until `runPanel.is_running` is true.
+- **A `<next>` connection belongs INSIDE its block.** `template-xml.ts`'s `sequence()` builds the
+  run-once and after-purchase chains, and `<next>` is a connection *on a block*, so it is spliced in
+  before the previous block's `</block>`. Written as a sibling after `</block>` it sits at the
+  statement level, where Blockly ignores it and drops every block behind it — that is how the
+  90-block `over1_parity_recovery` template loaded as 33 blocks (the canvas kept only the first
+  block of each chain, so the stake, take profit, stop loss and the whole after-purchase branch were
+  missing). The current counts are **125** for the Over 1 / Under 8 hottest-digit bots, **135** for
+  Over 2 / Under 7 and **90** for both parity-recovery bots. `templates.test.ts` ("nests every
+  connection inside its block") fails on a stranded `<next>`/`<statement>`/`<value>`, and the
+  loaded-bot banner shows the canvas count next to the template's, so a partial load is visible.
 - **Block-count guard:** `inspectFreeBotXml().blockCount` is the number Blockly will hold on the canvas
   (`block` + `shadow` elements, minus a shadow replaced by a real block in the same `<value>`), currently
   **132** for each `*_entry_every_time` template (one `digits_frequency` "losing digit stays cold"

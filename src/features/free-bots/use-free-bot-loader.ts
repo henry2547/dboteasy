@@ -300,8 +300,14 @@ export function useFreeBotLoader() {
                 }
 
                 if (facts.blockCount !== patchedReport.blockCount) {
+                    // Two different causes, so say which one it is instead of guessing: more blocks
+                    // than the template means the canvas kept blocks from the previous bot, fewer
+                    // means the template could not be restored in full.
+                    const extra = facts.blockCount > patchedReport.blockCount;
                     botLoaderStore.failLoad(
-                        `The Bot Builder holds ${facts.blockCount} block(s) after loading ${template.name}, but the template has ${patchedReport.blockCount}. Stale blocks from a previous bot may still be on the canvas — nothing was traded.`
+                        extra
+                            ? `The Bot Builder holds ${facts.blockCount} block(s) after loading ${template.name}, but the template has ${patchedReport.blockCount} — blocks from the previous bot are still on the canvas. Nothing was traded; clear the canvas and load the bot again.`
+                            : `The Bot Builder kept only ${facts.blockCount} of the ${patchedReport.blockCount} blocks ${template.name} has — the canvas does not match the template, so the bot was not accepted and nothing was traded. Load it again; if it keeps happening the template needs fixing.`
                     );
                     return;
                 }
@@ -312,7 +318,12 @@ export function useFreeBotLoader() {
                 if (template.observationOnly) runPanel?.setObservationMode(true);
 
                 const latestAccount = readAccount(store);
-                botLoaderStore.completeLoad(facts, latestAccount.accountMode, latestAccount.loginid);
+                botLoaderStore.completeLoad(
+                    facts,
+                    latestAccount.accountMode,
+                    latestAccount.loginid,
+                    patchedReport.blockCount
+                );
                 dashboard?.setActiveTab(DBOT_TABS.BOT_BUILDER);
             } catch (error) {
                 botLoaderStore.failLoad(

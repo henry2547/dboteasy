@@ -107,6 +107,19 @@ const BotStatusBanner = observer(({ variant = 'panel' }: BotStatusBannerProps) =
                         {bot.sourceFile}
                     </dd>
                 </div>
+                <div>
+                    <dt>Blocks</dt>
+                    <dd>
+                        {bot.workspaceBlockCount > 0
+                            ? `${bot.workspaceBlockCount} on the canvas`
+                            : 'Not read back yet'}
+                        {bot.templateBlockCount > 0 && bot.workspaceBlockCount > 0
+                            ? bot.workspaceBlockCount === bot.templateBlockCount
+                                ? ` · all ${bot.templateBlockCount} in the template`
+                                : ` of ${bot.templateBlockCount} in the template`
+                            : ''}
+                    </dd>
+                </div>
             </dl>
 
             {bot.validationChecks.length > 0 && (

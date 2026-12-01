@@ -250,6 +250,41 @@ describe('Free Bots templates', () => {
         expect(duplicates).toEqual([]);
     });
 
+    it.each(FREE_BOT_TEMPLATES)('$name nests every connection inside its block', template => {
+        // `<next>`, `<statement>` and `<value>` are connections ON a block, so they must sit inside
+        // it. A `<next>` written after `</block>` is ignored by Blockly and every block behind it is
+        // dropped — that is how a 90-block template loaded as 33 blocks.
+        const doc = docOf(template);
+        const stranded = Array.from(doc.querySelectorAll('next, statement, value'))
+            .filter(node => node.parentElement?.tagName !== 'block')
+            .map(node => `<${node.tagName}> under <${node.parentElement?.tagName ?? 'nothing'}>`);
+
+        expect(stranded).toEqual([]);
+    });
+
+    it.each(FREE_BOT_TEMPLATES)('$name keeps every seeded session value in the run-once chain', template => {
+        // The chain is only complete when each block hangs off the previous one's `<next>`: a
+        // truncated chain leaves the stake, take profit and stop loss unset for the first trade.
+        const doc = docOf(template);
+        const runOnce = doc.querySelector('block[type="trade_definition"] statement[name="INITIALIZATION"]');
+        const setters = Array.from(runOnce?.querySelectorAll('block[type="variables_set"]') ?? []).map(
+            block => block.querySelector('field[name="VAR"]')?.textContent
+        );
+
+        expect(setters).toEqual(
+            expect.arrayContaining([
+                'freebot:initialised',
+                'freebot:stake',
+                'freebot:profit',
+                'freebot:stop',
+                'freebot:take-profit',
+                'freebot:stop-loss',
+                'freebot:reset-stake',
+                'freebot:multiplier',
+            ])
+        );
+    });
+
     it.each(FREE_BOT_TEMPLATES)('$name keeps its logic when the market is swapped', template => {
         const patched = applyMarketToXml(xmlOf(template), {
             symbol: 'R_100',
