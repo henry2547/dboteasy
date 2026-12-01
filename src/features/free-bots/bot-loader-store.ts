@@ -44,6 +44,8 @@ export interface LoadedBot {
     workspaceSymbol: string | null;
     workspaceContractType: string | null;
     workspaceBlockCount: number;
+    /** Blocks the template itself holds, so the banner can show the canvas matches it. */
+    templateBlockCount: number;
     errorMessage: string | null;
     validation: FreeBotXmlReport | null;
     validationChecks: { id: string; label: string; passed: boolean; detail: string }[];
@@ -118,6 +120,7 @@ class BotLoaderStore {
             workspaceSymbol: null,
             workspaceContractType: null,
             workspaceBlockCount: 0,
+            templateBlockCount: 0,
             errorMessage: null,
             validation: null,
             validationChecks: [],
@@ -126,13 +129,19 @@ class BotLoaderStore {
         };
     }
 
-    completeLoad(facts: WorkspaceFacts, accountMode: LoadedBot['accountMode'], loginid: string | null): void {
+    completeLoad(
+        facts: WorkspaceFacts,
+        accountMode: LoadedBot['accountMode'],
+        loginid: string | null,
+        templateBlockCount: number = facts.blockCount
+    ): void {
         if (!this.bot) return;
         this.bot = {
             ...this.bot,
             workspaceSymbol: facts.symbol,
             workspaceContractType: facts.contractType,
             workspaceBlockCount: facts.blockCount,
+            templateBlockCount,
             accountMode,
             loginid,
             errorMessage: null,

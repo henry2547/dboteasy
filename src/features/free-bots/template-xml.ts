@@ -44,9 +44,20 @@ const shadowPositive = (value: number | string) =>
 const shadowText = (value: string) =>
     `<shadow type="text"><field name="TEXT">${value}</field></shadow>`;
 
-/** Joins statement blocks into one `<next>` chain, without a trailing empty connection. */
+/**
+ * Joins statement blocks into one `<next>` chain, without a trailing empty connection.
+ *
+ * `<next>` is a connection *inside* a block, so it has to be spliced in before the previous
+ * block's closing tag. Written as a sibling after `</block>` it sits at the statement level,
+ * where Blockly ignores it: every block after the first in the chain was silently dropped and the
+ * canvas came up far short of the template (33 of 90 blocks).
+ */
+const BLOCK_CLOSE = '</block>';
 function sequence(blocks: string[]): string {
-    return blocks.reduceRight((next, block) => (next ? `${block}<next>${next}</next>` : block), '');
+    return blocks.reduceRight(
+        (next, block) => (next ? `${block.slice(0, -BLOCK_CLOSE.length)}<next>${next}</next>${BLOCK_CLOSE}` : block),
+        ''
+    );
 }
 
 /** Joins blocks with one operator into a left-nested chain (`A OR B OR C`). */
@@ -131,14 +142,7 @@ function buildXml(config: DigitBotConfig): string {
         'Waiting · session guard'
     )}</value></block>`;
 
-    const waitNotice = `<block type="text_join" id="${p}-entry-wait-notice"><field name="VARIABLE" id="freebot-notice" variabletype="">freebot:notice</field><statement name="STACK"><block type="text_statement" id="${p}-entry-wait-label">${shadowText(
-        'Waiting · last digit '
-    )}</block></statement><next><block type="notify" id="${p}-entry-wait-notify"><field name="NOTIFICATION_TYPE">info</field><field name="NOTIFICATION_SOUND">silent</field><value name="MESSAGE">${read(
-        'entry-wait-notice-read',
-        'notice'
-    )}</value></block></next></block>`;
-
-    // The text_join needs the newest digit appended, so it is written explicitly rather than
+    // The wait line joins the newest digit onto its label, so it is written explicitly rather than
     // through the generic helpers above.
     const waitJoin = `<block type="text_join" id="${p}-entry-wait-notice"><field name="VARIABLE" id="freebot-notice" variabletype="">freebot:notice</field><statement name="STACK"><block type="text_statement" id="${p}-entry-wait-label"><value name="TEXT">${shadowText(
         'Waiting · last digit '
